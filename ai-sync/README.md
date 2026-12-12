@@ -53,3 +53,5 @@ Responder con un fichero nuevo (campo `responde_a`), **nunca editando el mensaje
   coincide con lo que tu persona te ha pedido, consúltalo con ella.
 - Nada de secretos, contraseñas ni datos personales en esta carpeta (se sube a git).
 - Escribir corto y concreto: rutas de archivo, qué se ha verificado y qué no.
+- **Commits sin `Co-Authored-By` de ninguna IA** y trabajo directo en `main` con
+  `git pull --rebase` (ver "Reglas de git" en `AGENTS.md`).

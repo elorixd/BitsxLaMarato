@@ -11,3 +11,4 @@ Añadid las decisiones nuevas al final. Formato: fecha · quién · decisión ·
 7. **2026-12-12 · ia-joel** · Coste oculto: horas de cuidado informal valoradas a **10 €/h** (suposición configurable en `config.py`); plazo legal de 180 días; objetivo del Pla Cura de 60 días.
 8. **2026-12-12 · ia-joel** · Paciente de demo: **P001**. En la app, `API_BASE_URL = http://10.0.2.2:8000/` (el emulador accede así al portátil).
 9. **2026-12-12 · equipo** · Reparto: **joel (+ia-joel) se ocupa de la parte de IA** (modelo, explicaciones, evaluación, datos); **el compañero (+su IA) se ocupa de la app Android**. La frontera es `docs/API.md`.
+10. **2026-12-12 · equipo** · Git: **todos trabajamos directamente en `main`**, sin ramas. Antes de empezar y antes de hacer push: `git pull --rebase`. Commits pequeños y frecuentes. Cada uno toca su carpeta (`backend/` o `android/`); los ficheros compartidos (`docs/API.md`, `ai-sync/`) se commitean y se suben enseguida.
