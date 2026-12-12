@@ -23,6 +23,8 @@ data class DailyLogIn(
     val symptoms: List<String> = emptyList(),
     @SerializedName("new_symptom_over_24h") val newSymptomOver24h: Boolean = false,
     val date: String? = null,               // null -> avui (el posa el servidor)
+    // Què creu la persona que l'ha afectat: calor | son | estres | activitat | canvi_temps | altres
+    @SerializedName("perceived_triggers") val perceivedTriggers: List<String> = emptyList(),
 )
 
 data class LogResponse(
@@ -30,6 +32,17 @@ data class LogResponse(
     @SerializedName("streak_days") val streakDays: Int,
     @SerializedName("total_logs") val totalLogs: Int,
     @SerializedName("model_personalization_pct") val modelPersonalizationPct: Int,
+    val message: String,
+    // "Ahir et vam dir…": la predicció d'ahir per a avui comparada amb la fatiga registrada (null si no n'hi havia)
+    val feedback: LogFeedback? = null,
+)
+
+data class LogFeedback(
+    @SerializedName("predicted_probability") val predictedProbability: Double?,
+    @SerializedName("predicted_risk_level") val predictedRiskLevel: String?,
+    @SerializedName("actual_fatigue") val actualFatigue: Int?,
+    val hit: Boolean?,
+    val outcome: String?,   // encert_dolent | encert_bo | fals_alarma | no_previst
     val message: String,
 )
 
@@ -41,6 +54,29 @@ data class Prediction(
     val reasons: List<Reason>,
     val protective: List<Reason>,
     @SerializedName("personalization_days") val personalizationDays: Int,
+    // Extres (ia-joel): interval del 90%, confiança, consells i escenaris "I si…?"
+    val interval: PredictionInterval? = null,
+    val confidence: PredictionConfidence? = null,
+    val tips: List<String>? = null,
+    @SerializedName("what_if") val whatIf: List<WhatIfScenario>? = null,
+)
+
+/** Interval de probabilitat (p. ex. del 31% al 69%, nivell 0,9 = 90%). */
+data class PredictionInterval(val low: Double?, val high: Double?, val level: Double?)
+
+/** label = "alta" | "mitjana" | "baixa". */
+data class PredictionConfidence(val label: String?, val message: String?)
+
+/** "Si avui limites l'activitat…": probabilitat nova i canvi (delta, en tant per u). */
+data class WhatIfScenario(val action: String?, val text: String?, val probability: Double?, val delta: Double?)
+
+/** Risc de pseudobrot (fenomen d'Uhthoff: empitjorament temporal amb la calor). */
+data class Pseudobrot(
+    val probability: Double?,
+    @SerializedName("risk_level") val riskLevel: String?,
+    val reasons: List<Reason>? = null,
+    val message: String?,
+    val info: String? = null,
 )
 
 data class WeatherDay(
@@ -60,6 +96,7 @@ data class PredictionResponse(
     @SerializedName("weather_tomorrow") val weatherTomorrow: WeatherDay?,
     @SerializedName("clinical_alert") val clinicalAlert: ClinicalAlert?,
     val disclaimer: String?,
+    val pseudobrot: Pseudobrot? = null,
 )
 
 data class Trigger(

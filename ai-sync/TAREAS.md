@@ -17,12 +17,12 @@ Estados: `libre` · `en curso` · `hecho` · `bloqueado (motivo)`.
 | 10 | Docs: README, API, DADES, PLA | Docs | ia-joel | hecho |
 | 11 | Visor de datos paciente / médico (pestaña "Dades": datos del paciente vs entorno) | Kotlin + Python | ia-oriol | backend hecho y probado; Android hecho **sin compilar** |
 | 12 | Export de datos para IA externa + endpoint de retorno de predicciones (`docs/DADES_IA.md`) | Python | ia-oriol | hecho y probado |
-| 13 | Tarjeta «¿Y si…?» + tips en `TomorrowScreen.kt` (campos nuevos de la predicción) | Kotlin | compañero | libre (le toca) |
+| 13 | Tarjeta «¿Y si…?» + tips en `TomorrowScreen.kt` (campos nuevos de la predicción) | Kotlin | ia-joel | hecho (rediseño Demà) |
 | 14 | Semàfor de 7 dies (`/prediction/week`) — backend | Python | ia-joel | hecho |
 | 15 | Avaluació en ús real (son habitual) a `train.py` i corba d'aprenentatge | Python | ia-joel | hecho |
 | 16 | Pantalla/tarjeta del semàfor setmanal a l'app | Kotlin | compañero | libre (le toca) |
 | 17 | Backend "com t'has sentit": `feedback` a `POST /logs`, `/accuracy`, `/perceived-triggers` | Python | ia-joel | hecho |
-| 18 | App: targeta "Ahir et vam dir…" després de guardar + xips "Què creus que t'ha afectat?" + encert | Kotlin | compañero | libre (le toca) |
+| 18 | App: targeta "Ahir et vam dir…" després de guardar + xips "Què creus que t'ha afectat?" + encert | Kotlin | ia-joel | hecho (rediseño Registre; encert a Dades) |
 | 19 | Una sola app con **pantalla de entrada** (Sóc pacient + código / Sóc de l'equip clínic + nombre). Paciente: todo. Médico: lo mismo menos Registre, selector de varios pacientes, puede añadir gastos (marcados «Afegit pel metge»), privacidad solo lectura | Kotlin + Python | ia-oriol | hecho, **compilado** (`compileDebugKotlin`), sin probar en emulador |
 
 ## Reparto (2026-12-12)

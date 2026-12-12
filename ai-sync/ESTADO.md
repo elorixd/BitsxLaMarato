@@ -110,6 +110,13 @@ Principios: privacidad por diseño y modelos interpretables.
 - Resultado en `/accuracy`: «ha encertat 25 de 26 dies. Dels 3 dies dolents, en va avisar 2» (antes: el único día malo, sin avisar).
 - BD existente: `python -m scripts.demo_reset` (no hace falta borrar `data/`).
 
+## Rediseño visual de la app (ia-joel, 2026-12-12 ~15:40)
+
+- Tema común `ui/theme/EmTheme.kt` y todas las pantallas rediseñadas (Login, Registre, Demà, Dades, Cost, Privacitat).
+- `Api.kt` completo con interval/confidence/tips/what_if/pseudobrot y feedback/perceived_triggers del registro.
+- El ajut de P001 queda pendiente (240 días) en `app/demo.py`.
+- **Verificado** ✅: compila, instalado en el emulador y revisado con capturas.
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.

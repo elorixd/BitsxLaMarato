@@ -56,6 +56,8 @@ import cat.bitsxlamarato.emday.data.ApiClient
 import cat.bitsxlamarato.emday.data.Expense
 import cat.bitsxlamarato.emday.data.ExpenseIn
 import cat.bitsxlamarato.emday.data.HiddenCost
+import cat.bitsxlamarato.emday.ui.theme.EmColors
+import cat.bitsxlamarato.emday.ui.theme.EmShapes
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.util.Locale
@@ -76,8 +78,8 @@ private val categoryLabels = linkedMapOf(
 )
 
 // Color taronja del titular.
-private val Orange = Color(0xFFE65100)
-private val OrangeLight = Color(0xFFFF8F00)
+private val Orange = EmColors.Orange
+private val OrangeLight = EmColors.OrangeLight
 
 // Un color per categoria (gràfic circular, llegenda i llistes).
 private val categoryColors = mapOf(
@@ -92,14 +94,14 @@ private val categoryColors = mapOf(
 private fun colorFor(key: String): Color = categoryColors[key] ?: Color(0xFF9E9E9E)
 
 // Colors de l'etiqueta "qui l'ha afegit": pacient (blau) i equip clínic (verd blavós).
-private val AddedByPatient = Color(0xFF257DE0)
-private val AddedByClinician = Color(0xFF00897B)
+private val AddedByPatient = EmColors.Patient
+private val AddedByClinician = EmColors.Teal
 
 // Missatge quan el metge demana dades d'algú que no les comparteix (HTTP 403).
 private const val NO_CONSENT_MSG =
     "Aquesta persona no ha donat consentiment per compartir les dades amb l'equip clínic."
 
-private val CardShape = RoundedCornerShape(20.dp)
+private val CardShape = EmShapes.Card
 
 // Formata un import en euros amb separador de milers, p. ex. "1.234,50 €".
 private fun formatEur(value: Double): String =
@@ -222,7 +224,7 @@ private fun HeadlineCard(data: HiddenCost) {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    "de la teva butxaca mentre esperaves l'ajut",
+                    if (aid.status == "resolt") "de la teva butxaca mentre esperaves l'ajut" else "de la teva butxaca mentre esperes l'ajut (i continua pujant)",
                     style = MaterialTheme.typography.titleMedium,
                 )
             } else {

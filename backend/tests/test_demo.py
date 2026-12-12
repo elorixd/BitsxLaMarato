@@ -16,3 +16,13 @@ def test_apply_scenario_writes_and_replaces(tmp_path):
     assert n == len(demo.SCENARIO) == len(logs)
     bad = logs[logs["fatigue"] >= 7]
     assert len(bad) == 2 and d in set(bad["date"])
+
+
+def test_aid_left_pending(tmp_path):
+    p = tmp_path / "t.db"
+    db.init_db(p)
+    today = date(2026, 12, 12)
+    demo.apply_scenario(today=today, path=p)
+    aid = db.query_df("SELECT * FROM aid_applications WHERE patient_id = 'P001'", path=p)
+    assert len(aid) == 1 and aid["resolution_date"].isna().all()
+    assert aid["request_date"].iloc[0] == (today - timedelta(days=demo.AID_PENDING_DAYS)).isoformat()

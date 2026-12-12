@@ -5,6 +5,9 @@ història clara: fa uns 10 dies P001 va tenir una mala ratxa (sobreesforç uns q
 seguits + dormir poc) que va acabar en dos dies dolents. Són els desencadenants que el model
 ha après per a P001, i la persona també els marca com a "el que creu que l'ha afectat".
 
+També deixa l'ajut de P001 PENDENT (sol·licitat fa AID_PENDING_DAYS dies, per sobre del termini
+legal de 180): així cada despesa nova que s'afegeix a la demo puja el "Has pagat mentre esperaves".
+
 Les PREDICCIONS no es toquen: després d'aplicar l'escenari, feedback.backfill() les
 recalcula honestament (només amb el que se sabia cada dia). Si el model no hagués avisat,
 la targeta d'encert ho diria igual.
@@ -16,6 +19,7 @@ from datetime import date, timedelta
 from . import db
 
 DEMO_PATIENT = "P001"
+AID_PENDING_DAYS = 240  # ~8 mesos esperant: 60 dies més que el termini legal
 
 # (dies abans d'avui, fatiga, hores de son, estrès, activitat, desencadenants percebuts)
 SCENARIO = [
@@ -43,4 +47,18 @@ def apply_scenario(today: date | None = None, path=None) -> int:
             path=path,
         )
         n += 1
+    set_aid_pending(today, path=path)
     return n
+
+
+def set_aid_pending(today: date | None = None, path=None) -> None:
+    """L'ajut de P001 encara s'espera: sol·licitat fa AID_PENDING_DAYS dies i sense resoldre."""
+    today = today or date.today()
+    req = (today - timedelta(days=AID_PENDING_DAYS)).isoformat()
+    db.execute("DELETE FROM aid_applications WHERE patient_id = ?", (DEMO_PATIENT,), path=path)
+    db.execute(
+        "INSERT INTO aid_applications (patient_id, aid_type, request_date, resolution_date, monthly_amount_eur)"
+        " VALUES (?, 'dependencia', ?, NULL, NULL)",
+        (DEMO_PATIENT, req),
+        path=path,
+    )

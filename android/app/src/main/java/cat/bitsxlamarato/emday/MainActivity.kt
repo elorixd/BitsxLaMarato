@@ -45,6 +45,7 @@ import cat.bitsxlamarato.emday.ui.DataScreen
 import cat.bitsxlamarato.emday.ui.LoginScreen
 import cat.bitsxlamarato.emday.ui.LogScreen
 import cat.bitsxlamarato.emday.ui.TomorrowScreen
+import cat.bitsxlamarato.emday.ui.theme.EmTheme
 
 private data class Tab(val label: String, val icon: ImageVector)
 
@@ -69,7 +70,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            EmTheme {
                 val context = LocalContext.current
                 // Sessió desada al mòbil: si no n'hi ha, primer la pantalla d'entrada
                 var session by remember { mutableStateOf(SessionStore.load(context)) }
