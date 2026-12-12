@@ -189,13 +189,16 @@ private fun PredictionCard(response: PredictionResponse) {
     )
 }
 
-/** Llista dels desencadenants que realment augmenten el risc (> x1.05). */
+/** Llista dels desencadenants que realment augmenten el risc (> 1 punt percentual). */
 @Composable
 private fun TriggersSection(triggers: List<Trigger>) {
     HorizontalDivider()
     Text("Els teus desencadenants", style = MaterialTheme.typography.titleMedium)
 
-    val relevant = triggers.filter { it.oddsMultiplier > 1.05 }   // mantenim l'ordre del servidor
+    // Si el servidor ja envia el canvi de risc en punts, el fem servir; si no (backend antic), el multiplicador.
+    val relevant = triggers.filter { t ->
+        t.riskChangePts?.let { it > 1.0 } ?: (t.oddsMultiplier > 1.05)
+    }   // mantenim l'ordre del servidor
     if (relevant.isEmpty()) {
         Text("Encara no hem trobat cap desencadenant clar.", style = MaterialTheme.typography.bodyMedium)
         return
@@ -204,11 +207,19 @@ private fun TriggersSection(triggers: List<Trigger>) {
         Column {
             Text(t.label, fontWeight = FontWeight.SemiBold)
             Text(
-                "x${formatOne(t.oddsMultiplier)} el risc (mitjana: x${formatOne(t.populationOddsMultiplier)})",
+                riskText(t),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
     }
+}
+
+/** "el teu risc passa del 2% al 14% (mitjana: del 3% al 6%)": la part de `text` després del títol. */
+private fun riskText(t: Trigger): String {
+    val text = t.text ?: return "x${formatOne(t.oddsMultiplier)} el risc (mitjana: x${formatOne(t.populationOddsMultiplier)})"
+    // `text` comença amb el label ("Fer 4 °C més de calor...: el teu risc..."): no el repetim
+    val rest = text.removePrefix(t.label).trimStart(':', ' ')
+    return rest.replaceFirstChar { it.uppercase() }
 }
 
 /** Formata un número amb 1 decimal (p. ex. 1.734 -> "1.7"). */

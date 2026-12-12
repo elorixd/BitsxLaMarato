@@ -67,6 +67,9 @@ data class Trigger(
     val label: String,
     @SerializedName("odds_multiplier") val oddsMultiplier: Double,
     @SerializedName("population_odds_multiplier") val populationOddsMultiplier: Double,
+    // Nous (ia-joel, 16:00): canvi de risc realista, en punts percentuals, i frase llesta per mostrar
+    @SerializedName("risk_change_pts") val riskChangePts: Double? = null,
+    val text: String? = null,
 )
 
 data class TriggersResponse(
