@@ -1,0 +1,326 @@
+"""API REST per a l'app mòbil (FastAPI).
+
+Arrencar:  uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+Documentació interactiva: http://localhost:8000/docs
+Des de l'emulador d'Android, el backend és a http://10.0.2.2:8000
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+from functools import lru_cache
+from typing import Literal
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from . import config, cost, db
+from .features import build_prediction_row, build_training_table
+from .model import PersonalModel, PopulationModel, explain
+from .weather import get_weather, tomorrow_forecast
+
+app = FastAPI(title="El meu dia amb EM — API", version="0.1.0")
+
+
+# ---------------------------------------------------------------- arrencada
+def bootstrap() -> None:
+    """Si no hi ha BD ni model, genera el dataset sintètic i entrena."""
+    if not config.DB_PATH.exists():
+        from . import synth
+        tables = synth.generate()
+        synth.save(tables)
+        db.load_synthetic(tables)
+    db.init_db()
+    if not config.MODEL_PATH.exists():
+        train_population().save()
+
+
+def train_population() -> PopulationModel:
+    logs = db.query_df("SELECT * FROM daily_logs")
+    return PopulationModel.train(build_training_table(logs, weather_for(logs)))
+
+
+def weather_for(logs: pd.DataFrame) -> pd.DataFrame:
+    dates = pd.to_datetime(logs["date"]).dt.date
+    return get_weather(min(dates) - timedelta(days=4), max(dates) + timedelta(days=1))
+
+
+@lru_cache(maxsize=1)
+def population() -> PopulationModel:
+    return PopulationModel.load()
+
+
+@lru_cache(maxsize=256)
+def personal_model(patient_id: str, n_logs: int, last_date: str) -> PersonalModel:
+    """Es re-entrena automàticament quan hi ha registres nous (clau de la caché)."""
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ?", (patient_id,))
+    if len(logs) < 2:
+        return PersonalModel.train(population(), pd.DataFrame())
+    table = build_training_table(logs, weather_for(logs))
+    return PersonalModel.train(population(), table)
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    bootstrap()
+
+
+# ---------------------------------------------------------------- esquemes
+class DailyLogIn(BaseModel):
+    date: date = Field(default_factory=date.today)
+    fatigue: int = Field(ge=0, le=10, description="0 = gens, 10 = extrema")
+    sleep_hours: float = Field(ge=0, le=14)
+    stress: int = Field(ge=0, le=10)
+    activity: int = Field(ge=0, le=10)
+    symptoms: list[str] = []
+    new_symptom_over_24h: bool = False
+
+
+class ExpenseIn(BaseModel):
+    date: date = Field(default_factory=date.today)
+    category: Literal["fisioterapia", "desplacaments", "adaptacions", "material", "cures_informals", "altres"]
+    amount_eur: float | None = Field(default=None, ge=0)
+    hours: float | None = Field(default=None, ge=0, description="Només per a cures_informals")
+    description: str = ""
+
+
+class AidIn(BaseModel):
+    aid_type: Literal["dependencia", "discapacitat", "altres"] = "dependencia"
+    request_date: date
+    resolution_date: date | None = None
+    monthly_amount_eur: float | None = None
+
+
+class ConsentIn(BaseModel):
+    personal_use: bool = True
+    share_with_clinician: bool = False
+    research_anonymized: bool = False
+    environmental_location: bool = True
+
+
+# ---------------------------------------------------------------- utilitats
+def _require_patient(patient_id: str) -> dict:
+    df = db.query_df("SELECT * FROM patients WHERE patient_id = ?", (patient_id,))
+    if df.empty:
+        raise HTTPException(404, f"Pacient {patient_id} no trobat")
+    return df.iloc[0].to_dict()
+
+
+def _consent(patient_id: str) -> dict:
+    df = db.query_df("SELECT * FROM consents WHERE patient_id = ?", (patient_id,))
+    if df.empty:
+        return ConsentIn().model_dump()
+    row = df.iloc[0].to_dict()
+    return {k: bool(row[k]) for k in ConsentIn.model_fields}
+
+
+def _streak(dates: list[str], today: date) -> int:
+    have = {date.fromisoformat(d) for d in dates}
+    d = today if today in have else today - timedelta(days=1)
+    n = 0
+    while d in have:
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
+# ---------------------------------------------------------------- endpoints
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/patients/{patient_id}")
+def get_patient(patient_id: str):
+    p = _require_patient(patient_id)
+    logs = db.query_df("SELECT date FROM daily_logs WHERE patient_id = ?", (patient_id,))
+    return {**p, "n_logs": len(logs), "streak_days": _streak(logs["date"].tolist(), date.today())}
+
+
+@app.post("/patients/{patient_id}/logs")
+def add_log(patient_id: str, log: DailyLogIn):
+    """Registre diari (<30 s a l'app). Si ja n'hi ha un aquell dia, el substitueix."""
+    _require_patient(patient_id)
+    db.execute(
+        "INSERT OR REPLACE INTO daily_logs (patient_id, date, fatigue, sleep_hours, stress, activity, symptoms,"
+        " new_symptom_over_24h) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (patient_id, log.date.isoformat(), log.fatigue, log.sleep_hours, log.stress, log.activity,
+         ",".join(log.symptoms), int(log.new_symptom_over_24h)),
+    )
+    dates = db.query_df("SELECT date FROM daily_logs WHERE patient_id = ?", (patient_id,))["date"].tolist()
+    n = len(dates)
+    return {
+        "saved": True,
+        "streak_days": _streak(dates, date.today()),
+        "total_logs": n,
+        # Gamificació: el teu registre fa el model més teu
+        "model_personalization_pct": min(100, round(100 * n / 60)),
+        "message": "Gràcies! Cada registre fa que la predicció s'assembli més a tu.",
+    }
+
+
+@app.get("/patients/{patient_id}/logs")
+def list_logs(patient_id: str, days: int = 30):
+    _require_patient(patient_id)
+    since = (date.today() - timedelta(days=days)).isoformat()
+    df = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date >= ? ORDER BY date",
+                     (patient_id, since))
+    return df.to_dict(orient="records")
+
+
+@app.get("/patients/{patient_id}/prediction/tomorrow")
+def predict_tomorrow(patient_id: str):
+    """Risc de fatiga alta demà + motius (sense caixes negres)."""
+    _require_patient(patient_id)
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
+    if logs.empty:
+        raise HTTPException(409, "Encara no hi ha cap registre. Fes el registre d'avui per obtenir la predicció.")
+
+    # Límit clínic: un símptoma nou que dura >24 h pot ser un brot real -> no predim, derivem.
+    recent = logs[pd.to_datetime(logs["date"]).dt.date >= date.today() - timedelta(days=2)]
+    if (recent["new_symptom_over_24h"] == 1).any():
+        return {
+            "prediction": None,
+            "clinical_alert": {
+                "type": "possible_brot",
+                "message": "Has indicat un símptoma nou que dura més de 24 hores. Això pot ser un brot i "
+                           "no és una cosa que l'app pugui valorar: contacta amb el teu equip d'EM.",
+            },
+        }
+
+    last = logs.iloc[-1].to_dict()
+    w = tomorrow_forecast().sort_values("date").reset_index(drop=True)
+    today, tomorrow = date.today(), date.today() + timedelta(days=1)
+    w_today = w[w["date"] == today].iloc[0].to_dict()
+    w_tomorrow = w[w["date"] == tomorrow].iloc[0].to_dict()
+    last3 = w[(w["date"] < tomorrow) & (w["date"] >= tomorrow - timedelta(days=3))]["tmax"].tolist()
+    row = build_prediction_row(last, w_today, w_tomorrow, last3)
+
+    model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
+    result = explain(model, row)
+    return {
+        "date": tomorrow.isoformat(),
+        "based_on_log_date": last["date"],
+        "prediction": result,
+        "weather_tomorrow": {k: w_tomorrow[k] for k in ["tmax", "tmin", "humidity", "pressure", "daylight_h", "source"]},
+        "clinical_alert": None,
+        "disclaimer": "Orientatiu. No substitueix el criteri del teu equip clínic.",
+    }
+
+
+@app.get("/patients/{patient_id}/triggers")
+def triggers(patient_id: str):
+    """Els teus desencadenants: com t'afecta cada factor, comparat amb la mitjana."""
+    _require_patient(patient_id)
+    logs = db.query_df("SELECT date FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
+    model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]) if len(logs) else "")
+    return {"personalization_days": model.n_days, "triggers": model.sensitivities()}
+
+
+@app.get("/patients/{patient_id}/expenses")
+def list_expenses(patient_id: str):
+    _require_patient(patient_id)
+    return db.query_df("SELECT * FROM expenses WHERE patient_id = ? ORDER BY date DESC",
+                       (patient_id,)).to_dict(orient="records")
+
+
+@app.post("/patients/{patient_id}/expenses")
+def add_expense(patient_id: str, e: ExpenseIn):
+    _require_patient(patient_id)
+    amount = e.amount_eur
+    if e.category == "cures_informals" and amount is None:
+        if e.hours is None:
+            raise HTTPException(422, "Per a cures informals cal indicar hores o import")
+        amount = e.hours * config.INFORMAL_CARE_EUR_PER_HOUR
+    if amount is None:
+        raise HTTPException(422, "Cal indicar l'import")
+    new_id = db.execute(
+        "INSERT INTO expenses (patient_id, date, category, amount_eur, hours, description) VALUES (?, ?, ?, ?, ?, ?)",
+        (patient_id, e.date.isoformat(), e.category, round(amount, 2), e.hours, e.description),
+    )
+    return {"id": new_id, "amount_eur": round(amount, 2)}
+
+
+@app.get("/patients/{patient_id}/aid")
+def get_aid(patient_id: str):
+    _require_patient(patient_id)
+    return db.query_df("SELECT * FROM aid_applications WHERE patient_id = ? ORDER BY request_date",
+                       (patient_id,)).to_dict(orient="records")
+
+
+@app.post("/patients/{patient_id}/aid")
+def add_aid(patient_id: str, a: AidIn):
+    _require_patient(patient_id)
+    new_id = db.execute(
+        "INSERT INTO aid_applications (patient_id, aid_type, request_date, resolution_date, monthly_amount_eur)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (patient_id, a.aid_type, a.request_date.isoformat(),
+         a.resolution_date.isoformat() if a.resolution_date else None, a.monthly_amount_eur),
+    )
+    return {"id": new_id}
+
+
+def _hidden_cost_for(patient_id: str) -> dict:
+    exp = db.query_df("SELECT * FROM expenses WHERE patient_id = ?", (patient_id,))
+    aids = db.query_df("SELECT * FROM aid_applications WHERE patient_id = ? ORDER BY request_date DESC",
+                       (patient_id,))
+    aid = aids.iloc[0].to_dict() if len(aids) else None
+    return cost.hidden_cost(exp, aid)
+
+
+@app.get("/patients/{patient_id}/hidden-cost")
+def hidden_cost(patient_id: str):
+    """Cost assumit de la pròpia butxaca abans que arribi l'ajut."""
+    _require_patient(patient_id)
+    return _hidden_cost_for(patient_id)
+
+
+@app.get("/patients/{patient_id}/consent")
+def get_consent(patient_id: str):
+    _require_patient(patient_id)
+    return _consent(patient_id)
+
+
+@app.put("/patients/{patient_id}/consent")
+def set_consent(patient_id: str, c: ConsentIn):
+    _require_patient(patient_id)
+    db.execute(
+        "INSERT OR REPLACE INTO consents (patient_id, personal_use, share_with_clinician, research_anonymized,"
+        " environmental_location, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))",
+        (patient_id, int(c.personal_use), int(c.share_with_clinician), int(c.research_anonymized),
+         int(c.environmental_location)),
+    )
+    return _consent(patient_id)
+
+
+@app.get("/patients/{patient_id}/clinician-summary")
+def clinician_summary(patient_id: str, days: int = 90):
+    """Resum per a la consulta. Només si la persona ha consentit compartir-lo."""
+    _require_patient(patient_id)
+    if not _consent(patient_id)["share_with_clinician"]:
+        raise HTTPException(403, "La persona no ha donat consentiment per compartir dades amb l'equip clínic")
+    since = (date.today() - timedelta(days=days)).isoformat()
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date >= ? ORDER BY date",
+                       (patient_id, since))
+    weekly = []
+    if len(logs):
+        l = logs.assign(week=pd.to_datetime(logs["date"]).dt.to_period("W").astype(str))
+        weekly = (l.groupby("week")[["fatigue", "sleep_hours", "stress", "activity"]].mean().round(1)
+                  .reset_index().to_dict(orient="records"))
+    symptoms = logs["symptoms"].fillna("").str.split(",").explode()
+    return {
+        "period_days": days,
+        "n_logs": len(logs),
+        "adherence_pct": round(100 * len(logs) / days, 1),
+        "high_fatigue_days": int((logs["fatigue"] >= config.HIGH_FATIGUE_THRESHOLD).sum()) if len(logs) else 0,
+        "weekly": weekly,
+        "symptom_counts": symptoms[symptoms != ""].value_counts().to_dict(),
+        "triggers": triggers(patient_id)["triggers"],
+    }
+
+
+@app.get("/research/cost-summary")
+def research_cost_summary():
+    """Mètrica agregada i anònima per a polítiques públiques (només amb consentiment)."""
+    ids = db.query_df("SELECT patient_id FROM consents WHERE research_anonymized = 1")["patient_id"].tolist()
+    return cost.aggregate([_hidden_cost_for(pid) for pid in ids])

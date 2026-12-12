@@ -1,0 +1,198 @@
+"""Model interpretable i personalitzat (sense caixes negres).
+
+Idea:
+ 1. Model POBLACIONAL: regressió logística amb totes les persones.
+    Serveix per a qui acaba de començar (cold start).
+ 2. Model PERSONAL: regressió logística amb les dades d'una sola persona,
+    però "estirada" cap al model poblacional (regularització cap a un prior).
+    Amb pocs dies s'assembla al poblacional; amb molts dies aprèn el seu patró.
+ 3. EXPLICACIÓ: com que és lineal en log-odds, cada factor aporta
+    pes x (valor - valor habitual de la persona). Ho traduïm a frases.
+
+Implementat només amb numpy perquè es pugui llegir i explicar sencer.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from . import config
+from .features import FEATURES
+
+PERSONAL_PRIOR_STRENGTH = 15.0  # com més gran, més s'assembla al poblacional
+
+
+def _sigmoid(z):
+    return 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
+
+
+def fit_logistic(X: np.ndarray, y: np.ndarray, prior: np.ndarray | None = None, lam: float = 1.0,
+                 intercept_lam: float = 0.01, iters: int = 50) -> np.ndarray:
+    """Regressió logística amb penalització lam * ||w - prior||^2 (Newton-Raphson).
+
+    X ja ha d'incloure una primera columna d'1 (intercept).
+    """
+    n, d = X.shape
+    prior = np.zeros(d) if prior is None else prior
+    pen = np.full(d, lam)
+    pen[0] = intercept_lam
+    w = prior.copy()
+    for _ in range(iters):
+        p = _sigmoid(X @ w)
+        grad = X.T @ (p - y) + 2 * pen * (w - prior)
+        H = (X * (p * (1 - p))[:, None]).T @ X + np.diag(2 * pen)
+        step = np.linalg.solve(H, grad)
+        w -= step
+        if np.max(np.abs(step)) < 1e-6:
+            break
+    return w
+
+
+@dataclass
+class Scaler:
+    mean: np.ndarray
+    std: np.ndarray
+
+    @classmethod
+    def fit(cls, df: pd.DataFrame) -> "Scaler":
+        X = df[FEATURES].to_numpy(float)
+        std = X.std(axis=0)
+        std[std == 0] = 1.0
+        return cls(X.mean(axis=0), std)
+
+    def transform(self, df_or_row) -> np.ndarray:
+        if isinstance(df_or_row, dict):
+            X = np.array([[df_or_row[f] for f in FEATURES]], float)
+        else:
+            X = df_or_row[FEATURES].to_numpy(float)
+        Z = (X - self.mean) / self.std
+        return np.hstack([np.ones((len(Z), 1)), Z])
+
+
+@dataclass
+class PopulationModel:
+    scaler: Scaler
+    w: np.ndarray
+
+    @classmethod
+    def train(cls, table: pd.DataFrame, lam: float = 1.0) -> "PopulationModel":
+        scaler = Scaler.fit(table)
+        w = fit_logistic(scaler.transform(table), table["y"].to_numpy(float), lam=lam)
+        return cls(scaler, w)
+
+    def predict(self, df_or_row) -> np.ndarray:
+        return _sigmoid(self.scaler.transform(df_or_row) @ self.w)
+
+    def save(self, path=config.MODEL_PATH) -> None:
+        path.write_text(json.dumps({"features": FEATURES, "mean": self.scaler.mean.tolist(),
+                                    "std": self.scaler.std.tolist(), "w": self.w.tolist()}, indent=2))
+
+    @classmethod
+    def load(cls, path=config.MODEL_PATH) -> "PopulationModel":
+        d = json.loads(path.read_text())
+        assert d["features"] == FEATURES, "Les features han canviat: torna a entrenar (scripts/train.py)"
+        return cls(Scaler(np.array(d["mean"]), np.array(d["std"])), np.array(d["w"]))
+
+
+@dataclass
+class PersonalModel:
+    pop: PopulationModel
+    w: np.ndarray
+    n_days: int
+    baseline: dict = field(default_factory=dict)  # valors habituals de la persona
+
+    @classmethod
+    def train(cls, pop: PopulationModel, table: pd.DataFrame,
+              strength: float = PERSONAL_PRIOR_STRENGTH) -> "PersonalModel":
+        if len(table) == 0:
+            return cls(pop, pop.w.copy(), 0, dict(zip(FEATURES, pop.scaler.mean)))
+        X = pop.scaler.transform(table)
+        w = fit_logistic(X, table["y"].to_numpy(float), prior=pop.w, lam=strength, intercept_lam=strength / 10)
+        baseline = table[FEATURES].median().to_dict()
+        return cls(pop, w, len(table), baseline)
+
+    def predict(self, df_or_row) -> np.ndarray:
+        return _sigmoid(self.pop.scaler.transform(df_or_row) @ self.w)
+
+    def contributions(self, row: dict) -> dict[str, float]:
+        """Aportació de cada factor (log-odds) respecte a un dia habitual de la persona."""
+        z = self.pop.scaler.transform(row)[0, 1:]
+        zb = self.pop.scaler.transform(self.baseline)[0, 1:]
+        return {f: float(self.w[i + 1] * (z[i] - zb[i])) for i, f in enumerate(FEATURES)}
+
+    def sensitivities(self) -> list[dict]:
+        """Desencadenants personals: quant multiplica el risc un canvi típic de cada factor."""
+        out = []
+        for i, f in enumerate(FEATURES):
+            if f not in TYPICAL_CHANGE:
+                continue
+            delta, label = TYPICAL_CHANGE[f]
+            logodds = self.w[i + 1] * delta / self.pop.scaler.std[i]
+            pop_logodds = self.pop.w[i + 1] * delta / self.pop.scaler.std[i]
+            out.append({
+                "factor": f,
+                "label": label,
+                "odds_multiplier": round(float(np.exp(logodds)), 2),
+                "population_odds_multiplier": round(float(np.exp(pop_logodds)), 2),
+            })
+        return sorted(out, key=lambda s: -s["odds_multiplier"])
+
+
+# Canvi "típic" per explicar la sensibilitat de cada persona en llenguatge planer
+TYPICAL_CHANGE = {
+    "heat": (4.0, "Fer 4 °C més de calor (per sobre de 24 °C)"),
+    "temp_jump": (5.0, "Un canvi brusc de temperatura d'un dia per l'altre"),
+    "cold_drop": (4.0, "Una baixada sobtada de temperatura (primers freds)"),
+    "sleep_deficit": (2.0, "Dormir 2 hores menys"),
+    "stress": (3.0, "Un dia més estressant (+3 punts)"),
+    "overexertion": (3.0, "Un dia de molta activitat"),
+    "humidity": (20.0, "Més humitat (+20%)"),
+    "pressure_change": (-8.0, "Una baixada de pressió atmosfèrica"),
+}
+
+
+def risk_level(p: float) -> str:
+    for upper, name in config.RISK_LEVELS:
+        if p < upper:
+            return name
+    return config.RISK_LEVELS[-1][1]
+
+
+def describe(feature: str, row: dict) -> str:
+    """Frase curta i entenedora per a cada factor."""
+    d = row.get("temp_delta", 0.0)
+    return {
+        "heat": f"Calor prevista per demà: {row.get('tmax', 0):.0f} °C",
+        "temp_jump": f"{'Pujada' if d > 0 else 'Baixada'} brusca de {abs(d):.0f} °C",
+        "cold_drop": "Arriben els primers freds",
+        "humidity": f"Humitat alta ({row.get('humidity', 0):.0f}%)",
+        "pressure_change": f"Canvi de pressió atmosfèrica ({row.get('pressure_change', 0):+.0f} hPa)",
+        "daylight": f"Poques hores de llum ({row.get('daylight', 0):.1f} h)",
+        "sleep_deficit": f"Poc son ({row.get('sleep_hours', 0):.1f} h)",
+        "stress": f"Estrès alt avui ({row.get('stress', 0):.0f}/10)",
+        "overexertion": f"Molta activitat avui ({row.get('activity', 0):.0f}/10)",
+        "fatigue_today": f"Fatiga d'avui ({row.get('fatigue_today', 0):.0f}/10)",
+    }[feature]
+
+
+def explain(model: PersonalModel, row: dict, min_effect: float = 0.10, top: int = 3) -> dict:
+    p = float(model.predict(row)[0])
+    contrib = model.contributions(row)
+    ranked = sorted(contrib.items(), key=lambda kv: -abs(kv[1]))
+    up = [{"factor": f, "text": describe(f, row), "effect": round(v, 3)} for f, v in ranked if v > min_effect][:top]
+    down = [{"factor": f, "text": describe(f, row), "effect": round(v, 3)} for f, v in ranked if v < -min_effect][:top]
+    return {"probability": round(p, 3), "risk_level": risk_level(p), "reasons": up, "protective": down,
+            "personalization_days": model.n_days}
+
+
+def auc(y: np.ndarray, score: np.ndarray) -> float:
+    """AUC (probabilitat que un dia dolent tingui més puntuació que un de bo)."""
+    y = np.asarray(y)
+    pos, neg = score[y == 1], score[y == 0]
+    if len(pos) == 0 or len(neg) == 0:
+        return float("nan")
+    ranks = pd.Series(np.r_[pos, neg]).rank().to_numpy()
+    return float((ranks[: len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
