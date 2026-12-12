@@ -124,35 +124,57 @@ class PersonalModel:
         return {f: float(self.w[i + 1] * (z[i] - zb[i])) for i, f in enumerate(FEATURES)}
 
     def sensitivities(self) -> list[dict]:
-        """Desencadenants personals: quant multiplica el risc un canvi típic de cada factor."""
+        """Desencadenants personals: com canvia el risc amb un canvi típic de cada factor.
+
+        Ho expressem com "el teu risc passa del X% al Y%" partint d'un dia habitual
+        de la persona (més honest i entenedor que multiplicar odds). Mantenim
+        odds_multiplier per compatibilitat amb l'app.
+        """
+        base_row = dict(self.baseline)
+        p_usual = float(self.predict(base_row)[0])
+        p_usual_pop = float(self.pop.predict(base_row)[0])
         out = []
         for i, f in enumerate(FEATURES):
             if f not in TYPICAL_CHANGE:
                 continue
             delta, label = TYPICAL_CHANGE[f]
-            logodds = self.w[i + 1] * delta / self.pop.scaler.std[i]
-            pop_logodds = self.pop.w[i + 1] * delta / self.pop.scaler.std[i]
+            changed = dict(base_row)
+            changed[f] = max(0.0, base_row[f] + delta) if f in NON_NEGATIVE else base_row[f] + delta
+            real_delta = changed[f] - base_row[f]
+            logodds = self.w[i + 1] * real_delta / self.pop.scaler.std[i]
+            pop_logodds = self.pop.w[i + 1] * real_delta / self.pop.scaler.std[i]
+            p_new = float(self.predict(changed)[0])
+            p_new_pop = float(self.pop.predict(changed)[0])
             out.append({
                 "factor": f,
                 "label": label,
                 "odds_multiplier": round(float(np.exp(logodds)), 2),
                 "population_odds_multiplier": round(float(np.exp(pop_logodds)), 2),
+                "risk_usual": round(p_usual, 3),
+                "risk_with_change": round(p_new, 3),
+                "risk_change_pts": round(100 * (p_new - p_usual), 1),
+                "population_risk_usual": round(p_usual_pop, 3),
+                "population_risk_with_change": round(p_new_pop, 3),
+                "text": f"{label}: el teu risc passa del {100 * p_usual:.0f}% al {100 * p_new:.0f}% "
+                        f"(mitjana: del {100 * p_usual_pop:.0f}% al {100 * p_new_pop:.0f}%)",
             })
-        return sorted(out, key=lambda s: -s["odds_multiplier"])
+        return sorted(out, key=lambda s: -s["risk_change_pts"])
 
 
 # Canvi "típic" per explicar la sensibilitat de cada persona en llenguatge planer
 TYPICAL_CHANGE = {
+    # factor: (canvi en les unitats de la variable, frase). Canvis realistes (~1-2 desviacions típiques).
     "heat": (4.0, "Fer 4 °C més de calor (per sobre de 24 °C)"),
-    "temp_jump": (5.0, "Un canvi brusc de temperatura d'un dia per l'altre"),
-    "cold_drop": (4.0, "Una baixada sobtada de temperatura (primers freds)"),
+    "temp_jump": (2.0, "Un canvi brusc de 5 °C d'un dia per l'altre"),
+    "cold_drop": (2.0, "Una baixada sobtada de 6 °C (primers freds)"),
     "sleep_deficit": (2.0, "Haver dormit 2 hores menys la nit anterior"),
     "sleep_tonight_deficit": (2.0, "Dormir 2 hores menys la nit abans"),
     "stress": (3.0, "Un dia més estressant (+3 punts)"),
-    "overexertion": (3.0, "Un dia de molta activitat"),
+    "overexertion": (2.0, "Un dia de molta activitat (2 punts per sobre del normal)"),
     "humidity": (20.0, "Més humitat (+20%)"),
-    "pressure_change": (-8.0, "Una baixada de pressió atmosfèrica"),
+    "pressure_change": (-5.0, "Una baixada de pressió atmosfèrica (-5 hPa)"),
 }
+NON_NEGATIVE = {"heat", "temp_jump", "cold_drop", "sleep_deficit", "sleep_tonight_deficit", "overexertion"}
 
 
 def risk_level(p: float) -> str:

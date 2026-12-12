@@ -78,6 +78,13 @@ Principios: privacidad por diseño y modelos interpretables.
 - `clinician-summary` incluye `perceived_vs_model` y `accuracy` (modo Metge).
 - 26 tests pasan (incluidos los de Oriol).
 
+## Novedades parte de IA (2026-12-12, ~16:00)
+
+- Desencadenantes (`/triggers`) con cambios realistas: ya no salen multiplicadores como x21. Campo nuevo `text`:
+  «Fer 4 °C més de calor: el teu risc passa del 2% al 14% (mitjana: del 3% al 6%)».
+- **Calibración** (`python -m scripts.calibration`): error medio 1,9 puntos (ECE 0,019). Gráfico `docs/img/calibration.png`.
+- 26 tests pasan.
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.

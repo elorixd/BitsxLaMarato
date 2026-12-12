@@ -69,8 +69,11 @@ def _sentence(item: dict) -> str:
     afecta = "t'afecten" if key in _PLURAL else "t'afecta"
     if agree == "infravalorat":
         pron = "els assenyales" if key in _PLURAL else "l'assenyales"
-        return (f"Les teves dades diuen que {noun} {afecta} força ({_fmt_mult(item['model_odds_multiplier'])} el risc), "
-                f"però gairebé mai {pron}.")
+        if item.get("risk_usual") is not None:
+            effect = f"el teu risc passa del {100 * item['risk_usual']:.0f}% al {100 * item['risk_with_change']:.0f}%"
+        else:
+            effect = f"{_fmt_mult(item['model_odds_multiplier'])} el risc"
+        return f"Les teves dades diuen que {noun} {afecta} força ({effect}), però gairebé mai {pron}."
     if agree == "sobrevalorat":
         hi = "hi tenen" if key in _PLURAL else "hi té"
         return (f"Sovint assenyales {noun} ({item['perceived_pct']:.0f}% dels dies dolents), "
@@ -95,12 +98,14 @@ def compare(logs: pd.DataFrame, sensitivities: list[dict], min_days: int = 5) ->
     n_with = len(with_triggers)
 
     mult = {s["factor"]: float(s["odds_multiplier"]) for s in sensitivities or []}
+    risk = {s["factor"]: (s.get("risk_usual"), s.get("risk_with_change")) for s in sensitivities or []}
     items = []
     for key, (label, factors) in TRIGGERS.items():
         # % sobre els dies dolents en què la persona ha marcat algun xip (si no respon, no compta com a "no")
         pct = 100.0 * sum(key in t for t in with_triggers) / n_with if n_with else 0.0
-        found = [mult[f] for f in factors if f in mult]
-        m = max(found) if found else None
+        found = [f for f in factors if f in mult]
+        top = max(found, key=lambda f: mult[f]) if found else None
+        m = mult[top] if top else None
         if key == "altres" or m is None:
             agreement = "poc_rellevant"
         elif pct >= OFTEN_PCT and m >= STRONG_EFFECT:
@@ -116,6 +121,8 @@ def compare(logs: pd.DataFrame, sensitivities: list[dict], min_days: int = 5) ->
             "label": label,
             "perceived_pct": round(pct, 1),
             "model_odds_multiplier": round(m, 2) if m is not None else None,
+            "risk_usual": risk[top][0] if top else None,
+            "risk_with_change": risk[top][1] if top else None,
             "agreement": agreement,
         })
     items.sort(key=lambda i: -(i["model_odds_multiplier"] or 0.0))

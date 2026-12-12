@@ -313,27 +313,31 @@ Errors: `404`, `409` (sense registres), `422`.
 
 ## GET `/patients/{id}/triggers`
 
-Els desencadenants personals: quant multiplica el risc (les *odds*) un canvi típic de cada factor, per a aquesta persona i per a la mitjana. Ordenat de més a menys important per a la persona.
+Els desencadenants personals: **com canvia el risc** amb un canvi realista de cada factor, partint d'un dia habitual de la persona, comparat amb la mitjana. Ordenat de més a menys important per a la persona (`risk_change_pts`).
 
-Resposta:
+Resposta (P001, real):
 
 ```json
 {
-  "personalization_days": 340,
+  "personalization_days": 651,
   "triggers": [
-    {"factor": "heat", "label": "Fer 4 °C més de calor (per sobre de 24 °C)", "odds_multiplier": 3.1, "population_odds_multiplier": 1.9},
-    {"factor": "sleep_deficit", "label": "Dormir 2 hores menys", "odds_multiplier": 2.2, "population_odds_multiplier": 1.7},
-    {"factor": "temp_jump", "label": "Un canvi brusc de temperatura d'un dia per l'altre", "odds_multiplier": 1.6, "population_odds_multiplier": 1.5},
-    {"factor": "stress", "label": "Un dia més estressant (+3 punts)", "odds_multiplier": 1.5, "population_odds_multiplier": 1.5},
-    {"factor": "overexertion", "label": "Un dia de molta activitat", "odds_multiplier": 1.4, "population_odds_multiplier": 1.5},
-    {"factor": "cold_drop", "label": "Una baixada sobtada de temperatura (primers freds)", "odds_multiplier": 1.2, "population_odds_multiplier": 1.2},
-    {"factor": "pressure_change", "label": "Una baixada de pressió atmosfèrica", "odds_multiplier": 1.0, "population_odds_multiplier": 1.0},
-    {"factor": "humidity", "label": "Més humitat (+20%)", "odds_multiplier": 1.0, "population_odds_multiplier": 1.0}
+    {"factor": "heat", "label": "Fer 4 °C més de calor (per sobre de 24 °C)",
+     "odds_multiplier": 7.84, "population_odds_multiplier": 2.28,
+     "risk_usual": 0.02, "risk_with_change": 0.137, "risk_change_pts": 11.7,
+     "population_risk_usual": 0.028, "population_risk_with_change": 0.061,
+     "text": "Fer 4 °C més de calor (per sobre de 24 °C): el teu risc passa del 2% al 14% (mitjana: del 3% al 6%)"},
+    {"factor": "overexertion", "label": "Un dia de molta activitat (2 punts per sobre del normal)",
+     "odds_multiplier": 5.86, "population_odds_multiplier": 4.91,
+     "risk_usual": 0.02, "risk_with_change": 0.106, "risk_change_pts": 8.6,
+     "population_risk_usual": 0.028, "population_risk_with_change": 0.122,
+     "text": "Un dia de molta activitat (2 punts per sobre del normal): el teu risc passa del 2% al 11% (mitjana: del 3% al 12%)"}
   ]
 }
 ```
 
-Com mostrar-ho: "Fer 4 °C més de calor **multiplica per 3,1** el teu risc (la mitjana: ×1,9)". Un valor < 1 vol dir que aquell factor no l'afecta (o fins i tot la protegeix).
+- **Nou (recomanat):** mostreu `text` tal qual, o feu-lo servir amb `risk_usual` → `risk_with_change`. És més honest i entenedor que "x7,8": el que es multiplica són les *odds*, no el risc.
+- `odds_multiplier` i `population_odds_multiplier` es mantenen per compatibilitat (l'app actual els fa servir). Ara es calculen amb canvis realistes (~1–2 desviacions típiques), així que ja no surten valors com x21.
+- `risk_change_pts` < 0 vol dir que aquell factor no l'afecta (o fins i tot la protegeix).
 
 Errors: `404`.
 
