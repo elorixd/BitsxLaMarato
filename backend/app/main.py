@@ -108,6 +108,8 @@ class ExpenseIn(BaseModel):
     amount_eur: float | None = Field(default=None, ge=0)
     hours: float | None = Field(default=None, ge=0, description="Només per a cures_informals")
     description: str = ""
+    # Qui l'afegeix: la persona des de l'app o el metge (es guarda a expenses.source: 'pacient' / 'metge')
+    added_by: Literal["patient", "clinician"] = "patient"
 
 
 class AidIn(BaseModel):
@@ -138,6 +140,12 @@ def _consent(patient_id: str) -> dict:
         return ConsentIn().model_dump()
     row = df.iloc[0].to_dict()
     return {k: bool(row[k]) for k in ConsentIn.model_fields}
+
+
+def _require_clinician_consent(patient_id: str, viewer: str) -> None:
+    """El metge només hi accedeix si la persona ha consentit compartir dades amb l'equip clínic."""
+    if viewer == "clinician" and not _consent(patient_id)["share_with_clinician"]:
+        raise HTTPException(403, "La persona no ha donat consentiment per compartir dades amb l'equip clínic")
 
 
 def _records(df: pd.DataFrame) -> list[dict]:
@@ -220,13 +228,16 @@ def predict_tomorrow(
     sleep_tonight: float | None = Query(None, ge=0, le=14, description="Simulador: hores de son previstes aquesta nit"),
     activity_today: int | None = Query(None, ge=0, le=10, description="Simulador: activitat d'avui (0-10)"),
     stress_today: int | None = Query(None, ge=0, le=10, description="Simulador: estrès d'avui (0-10)"),
+    viewer: Literal["patient", "clinician"] = "patient",
 ):
     """Risc de fatiga alta demà + motius + escenaris "I si...?" (sense caixes negres).
 
     Sense paràmetres: suposa el son habitual de la persona aquesta nit.
     Amb paràmetres: funciona com a simulador per planificar el dia.
+    viewer=clinician: cal consentiment i no es guarda a prediction_log (no altera el feedback de la persona).
     """
     _require_patient(patient_id)
+    _require_clinician_consent(patient_id, viewer)
     logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
     if logs.empty:
         raise HTTPException(409, "Encara no hi ha cap registre. Fes el registre d'avui per obtenir la predicció.")
@@ -251,7 +262,7 @@ def predict_tomorrow(
     model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
     result = explain(model, row)
     result["what_if"] = what_if(model, row)
-    if sleep_tonight is None and not overrides:  # només la predicció "oficial", no les simulacions
+    if sleep_tonight is None and not overrides and viewer == "patient":  # només la predicció "oficial", no les simulacions
         feedback.record_prediction(patient_id, tomorrow.isoformat(), result["probability"], result["risk_level"],
                                    [r["text"] for r in result["reasons"]], result["personalization_days"])
     return {
@@ -306,9 +317,10 @@ def predict_week_endpoint(
 
 
 @app.get("/patients/{patient_id}/triggers")
-def triggers(patient_id: str):
+def triggers(patient_id: str, viewer: Literal["patient", "clinician"] = "patient"):
     """Els teus desencadenants: com t'afecta cada factor, comparat amb la mitjana."""
     _require_patient(patient_id)
+    _require_clinician_consent(patient_id, viewer)
     logs = db.query_df("SELECT date FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
     model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]) if len(logs) else "")
     return {"personalization_days": model.n_days, "triggers": model.sensitivities()}
@@ -340,6 +352,7 @@ def list_expenses(patient_id: str):
 @app.post("/patients/{patient_id}/expenses")
 def add_expense(patient_id: str, e: ExpenseIn):
     _require_patient(patient_id)
+    _require_clinician_consent(patient_id, e.added_by)
     amount = e.amount_eur
     if e.category == "cures_informals" and amount is None:
         if e.hours is None:
@@ -349,8 +362,9 @@ def add_expense(patient_id: str, e: ExpenseIn):
         raise HTTPException(422, "Cal indicar l'import")
     new_id = db.execute(
         "INSERT INTO expenses (patient_id, date, category, amount_eur, hours, description, source)"
-        " VALUES (?, ?, ?, ?, ?, ?, 'app')",
-        (patient_id, e.date.isoformat(), e.category, round(amount, 2), e.hours, e.description),
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (patient_id, e.date.isoformat(), e.category, round(amount, 2), e.hours, e.description,
+         "metge" if e.added_by == "clinician" else "pacient"),
     )
     return {"id": new_id, "amount_eur": round(amount, 2)}
 
@@ -383,15 +397,17 @@ def _hidden_cost_for(patient_id: str) -> dict:
 
 
 @app.get("/patients/{patient_id}/hidden-cost")
-def hidden_cost(patient_id: str):
+def hidden_cost(patient_id: str, viewer: Literal["patient", "clinician"] = "patient"):
     """Cost assumit de la pròpia butxaca abans que arribi l'ajut."""
     _require_patient(patient_id)
+    _require_clinician_consent(patient_id, viewer)
     return _hidden_cost_for(patient_id)
 
 
 @app.get("/patients/{patient_id}/consent")
-def get_consent(patient_id: str):
+def get_consent(patient_id: str, viewer: Literal["patient", "clinician"] = "patient"):
     _require_patient(patient_id)
+    _require_clinician_consent(patient_id, viewer)
     return _consent(patient_id)
 
 

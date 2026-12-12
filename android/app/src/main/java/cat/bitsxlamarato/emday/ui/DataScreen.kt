@@ -26,7 +26,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,15 +71,20 @@ private val GridGray = Color(0xFFE3E3E3)
 private val AxisText = Color(0xFF666666)
 private val SelectedBg = Color(0x14000000)
 
-private const val ROLE_PATIENT = "patient"
 private const val ROLE_CLINICIAN = "clinician"
 
 /**
- * App del PACIENT, pestanya "Dades": les seves dades dia a dia i el resum per a la consulta.
- * Transparència: és exactament el mateix que veu el seu equip clínic a l'app "EM · Equip clínic".
+ * Pestanya "Dades": les dades dia a dia d'un pacient i el resum per a la consulta.
+ * La fan servir les dues apps: el pacient (viewer = "patient") i l'equip clínic (viewer = "clinician").
+ * Transparència: tots dos veuen exactament el mateix.
  */
 @Composable
-fun DataScreen(modifier: Modifier = Modifier) {
+fun DataScreen(
+    modifier: Modifier = Modifier,
+    patientId: String = ApiClient.patientId,
+    viewer: String = "patient",
+) {
+    val isClinician = viewer == ROLE_CLINICIAN
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -88,25 +92,29 @@ fun DataScreen(modifier: Modifier = Modifier) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Les meves dades", style = MaterialTheme.typography.headlineSmall)
-        TransparencyNote(
-            "Aquí veus exactament el mateix que el teu equip clínic: ni més ni menys. " +
-                "Només ho veuen si ho has autoritzat a Privacitat.",
+        Text(
+            if (isClinician) "Dades del pacient" else "Les meves dades",
+            style = MaterialTheme.typography.headlineSmall,
         )
-        PatientDataView(patientId = ApiClient.patientId, viewer = ROLE_PATIENT)
-        ClinicalSummarySection(patientId = ApiClient.patientId, viewer = ROLE_PATIENT)
+        TransparencyNote(
+            if (isClinician) {
+                "El pacient veu exactament aquestes mateixes dades a la seva app."
+            } else {
+                "Aquí veus exactament el mateix que el teu equip clínic: ni més ni menys. " +
+                    "Només ho veuen si ho has autoritzat a Privacitat."
+            },
+        )
+        PatientDataView(patientId = patientId, viewer = viewer)
+        ClinicalSummarySection(patientId = patientId, viewer = viewer)
     }
 }
 
 /**
- * App de l'EQUIP CLÍNIC (variant "metge"): llista de pacients que han autoritzat compartir dades
- * i, per a cadascun, la mateixa vista que té el pacient. Només lectura: el metge no respon enquestes
- * ni registra res en nom del pacient.
+ * App de l'EQUIP CLÍNIC (variant "metge"): llista de pacients que han autoritzat compartir dades.
+ * En triar-ne un, l'app mostra les mateixes pestanyes que el pacient (excepte Registre).
  */
 @Composable
-fun ClinicianScreen(modifier: Modifier = Modifier) {
-    var openPatient by rememberSaveable { mutableStateOf<String?>(null) }
-
+fun ClinicianPatientPicker(modifier: Modifier = Modifier, onOpen: (String) -> Unit) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -114,17 +122,13 @@ fun ClinicianScreen(modifier: Modifier = Modifier) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val pid = openPatient
-        if (pid == null) {
-            Text("Els meus pacients", style = MaterialTheme.typography.headlineSmall)
-            ClinicianPatientList(onOpen = { openPatient = it })
-        } else {
-            TextButton(onClick = { openPatient = null }) { Text("← Tots els pacients") }
-            Text("Pacient $pid", style = MaterialTheme.typography.headlineSmall)
-            TransparencyNote("El pacient veu exactament aquestes mateixes dades a la seva app.")
-            PatientDataView(patientId = pid, viewer = ROLE_CLINICIAN)
-            ClinicalSummarySection(patientId = pid, viewer = ROLE_CLINICIAN)
-        }
+        Text("Els meus pacients", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Tria un pacient per veure exactament el mateix que veu ell a la seva app: " +
+                "la predicció de demà, les seves dades, el cost ocult i la privacitat.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        ClinicianPatientList(onOpen = onOpen)
     }
 }
 
@@ -145,11 +149,12 @@ private fun TransparencyNote(text: String) {
 @Composable
 private fun PatientDataView(patientId: String, viewer: String) {
     var days by rememberSaveable { mutableIntStateOf(30) }
-    var data by remember { mutableStateOf<TimelineResponse?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var reloadKey by remember { mutableIntStateOf(0) }
-    var selected by remember { mutableStateOf<Int?>(null) }
+    // Claus amb patientId: en canviar de pacient (app del metge) l'estat es reinicia
+    var data by remember(patientId) { mutableStateOf<TimelineResponse?>(null) }
+    var error by remember(patientId) { mutableStateOf<String?>(null) }
+    var loading by remember(patientId) { mutableStateOf(true) }
+    var reloadKey by remember(patientId) { mutableIntStateOf(0) }
+    var selected by remember(patientId) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(patientId, viewer, days, reloadKey) {
         loading = true
@@ -545,9 +550,9 @@ private const val SUMMARY_DAYS = 90
 
 @Composable
 private fun ClinicalSummarySection(patientId: String, viewer: String) {
-    var summary by remember { mutableStateOf<ClinicalSummary?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var reloadKey by remember { mutableIntStateOf(0) }
+    var summary by remember(patientId) { mutableStateOf<ClinicalSummary?>(null) }
+    var error by remember(patientId) { mutableStateOf<String?>(null) }
+    var reloadKey by remember(patientId) { mutableIntStateOf(0) }
 
     LaunchedEffect(patientId, viewer, reloadKey) {
         error = null

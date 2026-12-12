@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import cat.bitsxlamarato.emday.data.ApiClient
 import cat.bitsxlamarato.emday.data.Consent
 import kotlinx.coroutines.launch
+import retrofit2.HttpException
 
 // ---------------------------------------------------------------------------
 // Pantalla "Privacitat": l'usuari decideix per a què es poden fer servir les
@@ -39,20 +40,33 @@ import kotlinx.coroutines.launch
 // ---------------------------------------------------------------------------
 
 @Composable
-fun ConsentScreen(modifier: Modifier = Modifier) {
-    var consent by remember { mutableStateOf<Consent?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }      // error en carregar
-    var message by remember { mutableStateOf<String?>(null) }    // error en desar
+fun ConsentScreen(
+    modifier: Modifier = Modifier,
+    patientId: String = ApiClient.patientId,
+    readOnly: Boolean = false,   // true = app del metge: només veu els permisos, no els pot canviar
+) {
+    // L'estat és de cada pacient: si canvia el pacient, es reinicia
+    var consent by remember(patientId) { mutableStateOf<Consent?>(null) }
+    var loading by remember(patientId) { mutableStateOf(true) }
+    var error by remember(patientId) { mutableStateOf<String?>(null) }      // error en carregar
+    var message by remember(patientId) { mutableStateOf<String?>(null) }    // error en desar
     var reloadKey by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    val viewer = if (readOnly) "clinician" else "patient"
 
-    // Carrega el consentiment actual del servidor.
-    LaunchedEffect(reloadKey) {
+    // Carrega el consentiment actual del servidor (també en canviar de pacient).
+    LaunchedEffect(patientId, readOnly, reloadKey) {
         loading = true
         error = null
         try {
-            consent = ApiClient.api.getConsent(ApiClient.patientId)
+            consent = ApiClient.api.getConsent(patientId, viewer)
+        } catch (e: HttpException) {
+            consent = null
+            error = if (e.code() == 403) {
+                "Aquesta persona no ha donat consentiment per compartir les dades amb l'equip clínic."
+            } else {
+                "No s'han pogut carregar els permisos (error ${e.code()})."
+            }
         } catch (e: Exception) {
             error = "No s'ha pogut connectar amb el servidor. " +
                 "Comprova que el backend està engegat a 10.0.2.2:8000.\n(${e.message})"
@@ -63,12 +77,13 @@ fun ConsentScreen(modifier: Modifier = Modifier) {
     // Desa un consentiment nou. Primer actualitzem la pantalla (resposta ràpida)
     // i, si el servidor falla, tornem al valor anterior.
     fun save(updated: Consent) {
+        if (readOnly) return   // el metge mai no canvia el consentiment
         val previous = consent
         consent = updated
         message = null
         scope.launch {
             try {
-                consent = ApiClient.api.setConsent(ApiClient.patientId, updated)
+                consent = ApiClient.api.setConsent(patientId, updated)
             } catch (e: Exception) {
                 consent = previous
                 message = "No s'ha pogut desar el canvi. Torna-ho a provar.\n(${e.message})"
@@ -84,6 +99,8 @@ fun ConsentScreen(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("Privacitat i consentiment", style = MaterialTheme.typography.headlineSmall)
+
+        if (readOnly) ReadOnlyNoteCard()
 
         PrivacyNoteCard()
 
@@ -110,24 +127,43 @@ fun ConsentScreen(modifier: Modifier = Modifier) {
                     title = "Compartir amb el meu equip clínic",
                     explanation = "El teu equip clínic veurà a la seva app exactament el mateix que tu a la pestanya Dades, ni més ni menys.",
                     checked = current.shareWithClinician,
+                    enabled = !readOnly,
                     onCheckedChange = { save(current.copy(shareWithClinician = it)) },
                 )
                 ConsentRow(
                     title = "Recerca amb dades anonimitzades",
                     explanation = "Les teves dades, sense identificar-te, ajuden a investigar l'EM.",
                     checked = current.researchAnonymized,
+                    enabled = !readOnly,
                     onCheckedChange = { save(current.copy(researchAnonymized = it)) },
                 )
                 ConsentRow(
                     title = "Ubicació per a dades meteorològiques",
                     explanation = "Només la ciutat, per obtenir la previsió del temps.",
                     checked = current.environmentalLocation,
+                    enabled = !readOnly,
                     onCheckedChange = { save(current.copy(environmentalLocation = it)) },
                 )
             }
         }
 
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+// Nota per al metge: aquesta pantalla és només de lectura.
+@Composable
+private fun ReadOnlyNoteCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+    ) {
+        Text(
+            "Només el pacient pot canviar aquests permisos. Aquí veus què ha autoritzat.",
+            modifier = Modifier.padding(16.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+        )
     }
 }
 

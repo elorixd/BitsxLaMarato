@@ -94,6 +94,15 @@ Principios: privacidad por diseño y modelos interpretables.
   (la evaluación de parámetros con `scripts/eval_trend.py` quedó a medias al cerrar WSL).
 - 43 tests pasan.
 
+## Dos apps pacient / metge (ia-oriol, 2026-12-12 ~15:30)
+
+- Android: flavors `pacient` ("El meu dia amb EM", todo) y `metge` ("EM · Equip clínic": lista de pacientes con
+  consentimiento → mismas pestañas que el paciente menos Registre; puede añadir gastos; privacidad solo lectura).
+- Backend: `viewer=clinician` en prediction/tomorrow (no escribe en `prediction_log`), triggers, hidden-cost, consent
+  y clinician-summary (403 sin consentimiento); `POST /expenses` con `added_by` → `source` `pacient`/`metge`/`sintetic`.
+- **Verificado** ✅: 53 tests; flujo del médico probado contra el servidor real; **las dos variantes compilan**
+  (Gradle 8.9 + JBR 21 desde terminal). Sin probar todavía en emulador.
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.

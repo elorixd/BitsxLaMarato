@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS expenses (
     amount_eur REAL NOT NULL,
     hours REAL,
     description TEXT,
-    source TEXT DEFAULT 'sintetic'  -- 'app' = afegit per la persona des de l'app
+    source TEXT DEFAULT 'sintetic'  -- qui l'ha afegit: 'pacient' (app) / 'metge' / 'sintetic' (exemple)
 );
 CREATE TABLE IF NOT EXISTS aid_applications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -107,6 +107,8 @@ def init_db(path=None) -> None:
             cols = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        # Valor antic: 'app' (afegit des de l'app) ara és 'pacient'
+        con.execute("UPDATE expenses SET source = 'pacient' WHERE source = 'app'")
 
 
 def load_synthetic(tables: dict[str, pd.DataFrame], path=None, seed_consents: bool = True) -> None:

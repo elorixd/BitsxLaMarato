@@ -83,6 +83,8 @@ data class ExpenseIn(
     val hours: Double? = null,   // només per a cures_informals
     val description: String = "",
     val date: String? = null,
+    // Qui l'afegeix: "patient" (per defecte) o "clinician" (el metge, sense consentiment -> 403)
+    @SerializedName("added_by") val addedBy: String = "patient",
 )
 
 /** Una despesa de la llista (GET /patients/{id}/expenses). */
@@ -93,7 +95,9 @@ data class Expense(
     @SerializedName("amount_eur") val amountEur: Double,
     val hours: Double? = null,
     val description: String? = null,
-    val source: String? = null,   // "app" = afegida per la persona des de l'app; "sintetic" = dades d'exemple
+    // "pacient" = afegida pel pacient des de l'app ("app" antic = també pacient);
+    // "metge" = afegida per l'equip clínic; "sintetic" = dades d'exemple
+    val source: String? = null,
 )
 
 data class ExpenseCreated(val id: Int, @SerializedName("amount_eur") val amountEur: Double)
@@ -249,11 +253,18 @@ interface EmApi {
     @POST("patients/{id}/logs")
     suspend fun addLog(@Path("id") id: String, @Body log: DailyLogIn): LogResponse
 
+    /** viewer = "patient" (per defecte) o "clinician" (el metge rep 403 si no hi ha consentiment). */
     @GET("patients/{id}/prediction/tomorrow")
-    suspend fun predictTomorrow(@Path("id") id: String): PredictionResponse
+    suspend fun predictTomorrow(
+        @Path("id") id: String,
+        @Query("viewer") viewer: String = "patient",
+    ): PredictionResponse
 
     @GET("patients/{id}/triggers")
-    suspend fun triggers(@Path("id") id: String): TriggersResponse
+    suspend fun triggers(
+        @Path("id") id: String,
+        @Query("viewer") viewer: String = "patient",
+    ): TriggersResponse
 
     @GET("patients/{id}/expenses")
     suspend fun expenses(@Path("id") id: String): List<Expense>
@@ -262,10 +273,18 @@ interface EmApi {
     suspend fun addExpense(@Path("id") id: String, @Body e: ExpenseIn): ExpenseCreated
 
     @GET("patients/{id}/hidden-cost")
-    suspend fun hiddenCost(@Path("id") id: String): HiddenCost
+    suspend fun hiddenCost(
+        @Path("id") id: String,
+        @Query("viewer") viewer: String = "patient",
+    ): HiddenCost
 
     @GET("patients/{id}/consent")
-    suspend fun getConsent(@Path("id") id: String): Consent
+    suspend fun getConsent(
+        @Path("id") id: String,
+        @Query("viewer") viewer: String = "patient",
+    ): Consent
+
+    /** Només el pacient pot canviar el consentiment (sense viewer). */
 
     @PUT("patients/{id}/consent")
     suspend fun setConsent(@Path("id") id: String, @Body c: Consent): Consent

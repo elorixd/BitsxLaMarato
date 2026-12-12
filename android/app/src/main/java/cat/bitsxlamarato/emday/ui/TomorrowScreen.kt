@@ -35,6 +35,7 @@ import cat.bitsxlamarato.emday.data.PredictionResponse
 import cat.bitsxlamarato.emday.data.Trigger
 import cat.bitsxlamarato.emday.data.TriggersResponse
 import kotlin.math.roundToInt
+import retrofit2.HttpException
 
 // Colors per nivell de risc
 private val RiskHigh = Color(0xFFE4572E)      // taronja/vermell
@@ -50,18 +51,31 @@ private sealed interface TomorrowState {
 
 /** Pantalla "Demà": risc de fatiga previst, motius i desencadenants personals. */
 @Composable
-fun TomorrowScreen(modifier: Modifier = Modifier) {
-    var state by remember { mutableStateOf<TomorrowState>(TomorrowState.Loading) }
+fun TomorrowScreen(
+    modifier: Modifier = Modifier,
+    patientId: String = ApiClient.patientId,
+    viewer: String = "patient",
+) {
+    // L'estat és de cada pacient: si canvia el pacient (app del metge), es reinicia
+    var state by remember(patientId, viewer) { mutableStateOf<TomorrowState>(TomorrowState.Loading) }
     // Cada cop que aquest número canvia, el LaunchedEffect torna a carregar (botó "Torna-ho a provar")
     var reloadKey by remember { mutableIntStateOf(0) }
 
-    // S'executa la primera vegada que es mostra la pantalla (i quan canvia reloadKey)
-    LaunchedEffect(reloadKey) {
+    // S'executa la primera vegada que es mostra la pantalla (i quan canvia el pacient, el visor o reloadKey)
+    LaunchedEffect(patientId, viewer, reloadKey) {
         state = TomorrowState.Loading
         state = try {
-            val prediction = ApiClient.api.predictTomorrow(ApiClient.patientId)
-            val triggers = ApiClient.api.triggers(ApiClient.patientId)
+            val prediction = ApiClient.api.predictTomorrow(patientId, viewer)
+            val triggers = ApiClient.api.triggers(patientId, viewer)
             TomorrowState.Loaded(prediction, triggers)
+        } catch (e: HttpException) {
+            if (e.code() == 403) {
+                TomorrowState.Error(
+                    "Aquesta persona no ha donat consentiment per compartir les dades amb l'equip clínic."
+                )
+            } else {
+                TomorrowState.Error("No s'han pogut carregar les dades (error ${e.code()}).")
+            }
         } catch (e: Exception) {
             TomorrowState.Error(
                 "No s'han pogut carregar les dades. Comprova que el backend està en marxa a " +

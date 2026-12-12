@@ -15,7 +15,7 @@ Aquest document és el **contracte** entre el backend (Python, `backend/app/main
 | `200` | Tot bé. |
 | `404` | El pacient no existeix: `{"detail": "Pacient P999 no trobat"}` (a **tots** els endpoints `/patients/{id}/...`). |
 | `409` | Predicció demanada sense cap registre diari. |
-| `403` | Resum clínic demanat sense consentiment per compartir amb l'equip clínic. |
+| `403` | Vista del metge (`viewer=clinician`, o `added_by: "clinician"` en una despesa) sense consentiment per compartir amb l'equip clínic: `{"detail": "La persona no ha donat consentiment per compartir dades amb l'equip clínic"}`. |
 | `422` | Dades d'entrada invàlides (FastAPI/Pydantic): camp que falta, valor fora de rang (p. ex. `fatigue: 11`), categoria desconeguda, data mal escrita... També en una despesa sense import. |
 
 Els errors sempre tenen la forma `{"detail": ...}`. En un `422` de validació, `detail` és una llista:
@@ -40,15 +40,15 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | GET | `/patients/{id}` | Dades bàsiques + ratxa | no |
 | POST | `/patients/{id}/logs` | Desar el registre del dia | `addLog` |
 | GET | `/patients/{id}/logs?days=30` | Historial de registres | no |
-| GET | `/patients/{id}/prediction/tomorrow` | Risc de fatiga alta demà + motius + "I si...?" (accepta paràmetres de simulador) | `predictTomorrow` (sense camps nous encara) |
+| GET | `/patients/{id}/prediction/tomorrow?viewer=patient` | Risc de fatiga alta demà + motius + "I si...?" (accepta paràmetres de simulador; `viewer=clinician` exigeix consentiment i no es desa) | `predictTomorrow` (sense camps nous encara) |
 | GET | `/patients/{id}/prediction/week?days=7` | Semàfor dels propers dies per planificar (accepta `as_of` per a la demo) | no |
-| GET | `/patients/{id}/triggers` | Desencadenants personals vs mitjana | `triggers` |
-| GET | `/patients/{id}/expenses` | Llista de despeses (camp `source`) | `expenses` |
-| POST | `/patients/{id}/expenses` | Afegir una despesa | `addExpense` |
+| GET | `/patients/{id}/triggers?viewer=patient` | Desencadenants personals vs mitjana (`viewer=clinician` exigeix consentiment) | `triggers` |
+| GET | `/patients/{id}/expenses` | Llista de despeses (camp `source`: `pacient` / `metge` / `sintetic`) | `expenses` |
+| POST | `/patients/{id}/expenses` | Afegir una despesa (`added_by`: `patient` / `clinician`) | `addExpense` |
 | GET | `/patients/{id}/aid` | Sol·licituds d'ajut | no |
 | POST | `/patients/{id}/aid` | Afegir una sol·licitud d'ajut | no |
-| GET | `/patients/{id}/hidden-cost` | Cost ocult abans de l'ajut | `hiddenCost` |
-| GET | `/patients/{id}/consent` | Llegir consentiments | `getConsent` |
+| GET | `/patients/{id}/hidden-cost?viewer=patient` | Cost ocult abans de l'ajut (`viewer=clinician` exigeix consentiment) | `hiddenCost` |
+| GET | `/patients/{id}/consent?viewer=patient` | Llegir consentiments (`viewer=clinician` exigeix consentiment; només la persona els canvia amb el PUT) | `getConsent` |
 | PUT | `/patients/{id}/consent` | Desar consentiments | `setConsent` |
 | GET | `/patients/{id}/clinician-summary?days=90&viewer=clinician` | Resum per a la consulta (el metge necessita consentiment; el pacient sempre el veu amb `viewer=patient`) | `clinicalSummary` |
 | GET | `/research/cost-summary` | Mètrica agregada i anònima | no |
@@ -193,6 +193,15 @@ Tots són opcionals. Sense cap paràmetre, la predicció és la normal. Amb par�
 
 Exemple: `GET /patients/P001/prediction/tomorrow?sleep_tonight=8&activity_today=4`
 
+### Vista del metge (`viewer`)
+
+Paràmetre opcional `viewer`: `patient` (defecte) o `clinician`. Amb `viewer=clinician`:
+
+- si la persona no ha consentit `share_with_clinician` → `403`;
+- la predicció **no es desa** a l'historial de prediccions (`prediction_log`): que el metge la miri no canvia el "Ahir et vam dir…" ni l'encert (`/accuracy`) de la persona. La resposta és idèntica.
+
+Sense `viewer` (o amb `viewer=patient`) no canvia res.
+
 ### Cas normal
 
 ```json
@@ -270,7 +279,7 @@ Si en els **últims 2 dies** hi ha algun registre amb `new_symptom_over_24h = tr
 
 Els altres camps (`date`, `weather_tomorrow`, `assumptions`, `disclaimer`) **no hi són** → a Kotlin arriben com a `null`. La pantalla `ui/TomorrowScreen.kt` ha de comprovar primer `clinicalAlert != null`.
 
-Errors: `404`; `409` si la persona no té cap registre:
+Errors: `404`; `403` si `viewer=clinician` sense consentiment; `409` si la persona no té cap registre:
 
 ```json
 {"detail": "Encara no hi ha cap registre. Fes el registre d'avui per obtenir la predicció."}
@@ -342,8 +351,9 @@ Resposta (P001, real):
 - **Nou (recomanat):** mostreu `text` tal qual, o feu-lo servir amb `risk_usual` → `risk_with_change`. És més honest i entenedor que "x7,8": el que es multiplica són les *odds*, no el risc.
 - `odds_multiplier` i `population_odds_multiplier` es mantenen per compatibilitat (l'app actual els fa servir). Ara es calculen amb canvis realistes (~1–2 desviacions típiques), així que ja no surten valors com x21.
 - `risk_change_pts` < 0 vol dir que aquell factor no l'afecta (o fins i tot la protegeix).
+- `viewer`: `patient` (defecte) o `clinician` (el metge; sense consentiment `share_with_clinician` → `403`).
 
-Errors: `404`.
+Errors: `404`, `403` (metge sense consentiment).
 
 ## GET `/patients/{id}/accuracy?days=30`
 
@@ -407,7 +417,7 @@ Llista de despeses, de la més recent a la més antiga.
 ]
 ```
 
-`source`: `"app"` = afegida per la persona amb `POST /expenses`; `"sintetic"` = dades d'exemple.
+`source` (qui l'ha afegida): `"pacient"` = la persona des de l'app; `"metge"` = el metge (`POST /expenses` amb `added_by: "clinician"`); `"sintetic"` = dades d'exemple. L'antic valor `"app"` es migra sol a `"pacient"` en arrencar el backend.
 L'app ho fa servir per mostrar, dins de cada categoria desplegable del desglossament (pantalla Cost ocult), les despeses afegides per la persona.
 
 Errors: `404`.
@@ -438,6 +448,7 @@ O bé, per a cures informals, només les hores (el servidor les valora a **10 �
 | `hours` | decimal ≥ 0 | no | Només té sentit per a `cures_informals` |
 | `description` | text | no | |
 | `date` | `AAAA-MM-DD` | no (defecte avui) | |
+| `added_by` | text | no (defecte `"patient"`) | Qui l'afegeix: `"patient"` (es desa amb `source: "pacient"`) o `"clinician"` (`source: "metge"`). Si és `"clinician"` i la persona no ha consentit `share_with_clinician` → `403` (no es desa res). Qualsevol altre valor → `422` |
 
 Resposta:
 
@@ -445,7 +456,7 @@ Resposta:
 {"id": 913, "amount_eur": 30.0}
 ```
 
-Errors: `404`; `422` si la categoria no és vàlida, o `{"detail": "Cal indicar l'import"}` / `{"detail": "Per a cures informals cal indicar hores o import"}`.
+Errors: `404`; `403` si `added_by: "clinician"` sense consentiment; `422` si la categoria no és vàlida, o `{"detail": "Cal indicar l'import"}` / `{"detail": "Per a cures informals cal indicar hores o import"}`.
 
 ## GET `/patients/{id}/aid`
 
@@ -534,7 +545,9 @@ La xifra del pilar **Comptar**: quant ha pagat la família de la seva butxaca ab
 
 Nota: `informal_care_eur_per_hour` no és a la classe `HiddenCost` d'`Api.kt` (Gson l'ignora).
 
-Errors: `404`.
+`viewer`: `patient` (defecte) o `clinician` (el metge; sense consentiment `share_with_clinician` → `403`).
+
+Errors: `404`, `403` (metge sense consentiment).
 
 ## GET `/patients/{id}/consent`
 
@@ -556,7 +569,9 @@ Errors: `404`.
 
 Si la persona no ha desat mai res, es retornen els valors per defecte. Al dataset sintètic els consentiments ja vénen precarregats: la meitat dels pacients (els de posició parella: `P001`, `P003`...) comparteixen amb l'equip clínic i el 70% amb recerca. **`P001` comença amb tot a `true`**; per a la demo, desactiveu i torneu a activar `share_with_clinician` per ensenyar el `403` del resum clínic.
 
-Errors: `404`.
+`viewer`: `patient` (defecte) o `clinician`. El metge pot **llegir** els consentiments (només si `share_with_clinician` és `true`; si no, `403`), però no canviar-los: el `PUT` no té `viewer` i només el fa servir la persona.
+
+Errors: `404`, `403` (metge sense consentiment).
 
 ## PUT `/patients/{id}/consent`
 

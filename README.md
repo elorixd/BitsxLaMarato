@@ -184,8 +184,11 @@ python -m pytest -q
 3. Crea un emulador (*Device Manager*) i prem ▶ *Run*.
    - Hi ha **dues apps** al mateix projecte (*Build → Select Build Variant*):
      **`pacientDebug`** = "El meu dia amb EM" (registre, prediccions, dades, cost, privacitat) i
-     **`metgeDebug`** = "EM · Equip clínic" (només consulta: llista de pacients que han donat consentiment i les seves dades).
-     Totes dues es poden instal·lar al mateix mòbil. El metge veu **exactament el mateix** que el pacient a la pestanya *Dades*.
+     **`metgeDebug`** = "EM · Equip clínic": les mateixes pestanyes que l'app del pacient **excepte Registre**
+     (Demà, Dades, Cost ocult, Privacitat). Primer es tria el pacient en una llista (un metge en té diversos; només
+     hi surten els que han donat consentiment, primer els que tenen un possible brot) i es pot canviar de pacient en qualsevol moment.
+     El metge pot afegir despeses al *Cost ocult* (queden marcades com a afegides per l'equip clínic) i la *Privacitat* és només de lectura.
+     Totes dues es poden instal·lar al mateix mòbil. El metge veu **exactament el mateix** que el pacient, ni més ni menys.
 4. Assegura't que el backend està en marxa al portàtil. **L'emulador veu el portàtil a l'adreça `10.0.2.2:8000`** (ja està configurat).
 
 **Amb un mòbil real** (mateixa wifi que el portàtil):

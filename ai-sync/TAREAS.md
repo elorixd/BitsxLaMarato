@@ -23,7 +23,7 @@ Estados: `libre` · `en curso` · `hecho` · `bloqueado (motivo)`.
 | 16 | Pantalla/tarjeta del semàfor setmanal a l'app | Kotlin | compañero | libre (le toca) |
 | 17 | Backend "com t'has sentit": `feedback` a `POST /logs`, `/accuracy`, `/perceived-triggers` | Python | ia-joel | hecho |
 | 18 | App: targeta "Ahir et vam dir…" després de guardar + xips "Què creus que t'ha afectat?" + encert | Kotlin | compañero | libre (le toca) |
-| 19 | Dos apps (pacient / metge) con transparencia: el médico ve lo mismo que el paciente, solo lectura | Kotlin + Python | ia-oriol | hecho **sin compilar** |
+| 19 | Dos apps: pacient (todo) y metge (lo mismo menos Registre; selector de varios pacientes; puede añadir gastos, marcados «Afegit pel metge»; privacidad solo lectura) | Kotlin + Python | ia-oriol | hecho, **compilado** (`compilePacientDebugKotlin` + `compileMetgeDebugKotlin`), sin probar en emulador |
 
 ## Reparto (2026-12-12)
 

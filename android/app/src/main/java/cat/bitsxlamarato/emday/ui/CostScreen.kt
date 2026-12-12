@@ -57,6 +57,7 @@ import cat.bitsxlamarato.emday.data.Expense
 import cat.bitsxlamarato.emday.data.ExpenseIn
 import cat.bitsxlamarato.emday.data.HiddenCost
 import kotlinx.coroutines.launch
+import retrofit2.HttpException
 import java.util.Locale
 
 // ---------------------------------------------------------------------------
@@ -90,6 +91,14 @@ private val categoryColors = mapOf(
 
 private fun colorFor(key: String): Color = categoryColors[key] ?: Color(0xFF9E9E9E)
 
+// Colors de l'etiqueta "qui l'ha afegit": pacient (blau) i equip clínic (verd blavós).
+private val AddedByPatient = Color(0xFF257DE0)
+private val AddedByClinician = Color(0xFF00897B)
+
+// Missatge quan el metge demana dades d'algú que no les comparteix (HTTP 403).
+private const val NO_CONSENT_MSG =
+    "Aquesta persona no ha donat consentiment per compartir les dades amb l'equip clínic."
+
 private val CardShape = RoundedCornerShape(20.dp)
 
 // Formata un import en euros amb separador de milers, p. ex. "1.234,50 €".
@@ -105,29 +114,37 @@ private fun parseNumber(text: String): Double? =
     text.trim().replace(',', '.').toDoubleOrNull()
 
 @Composable
-fun CostScreen(modifier: Modifier = Modifier) {
-    // Estat de la pantalla
-    var summary by remember { mutableStateOf<HiddenCost?>(null) }
-    // Totes les despeses (es mostren dins de cada categoria desplegable; les de l'app, marcades)
-    var expenses by remember { mutableStateOf<List<Expense>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+fun CostScreen(
+    modifier: Modifier = Modifier,
+    patientId: String = ApiClient.patientId,
+    viewer: String = "patient",
+) {
+    val isClinician = viewer == "clinician"
+    // Estat de la pantalla (és de cada pacient: si canvia el pacient o el visor, es reinicia)
+    var summary by remember(patientId, viewer) { mutableStateOf<HiddenCost?>(null) }
+    // Totes les despeses (es mostren dins de cada categoria desplegable; les afegides, marcades)
+    var expenses by remember(patientId, viewer) { mutableStateOf<List<Expense>>(emptyList()) }
+    var loading by remember(patientId, viewer) { mutableStateOf(true) }
+    var error by remember(patientId, viewer) { mutableStateOf<String?>(null) }
     // Cada cop que incrementem aquest número es torna a carregar el resum.
     var reloadKey by remember { mutableIntStateOf(0) }
 
-    // Carrega el resum del servidor (s'executa en obrir la pantalla i en cada reloadKey nou).
-    LaunchedEffect(reloadKey) {
+    // Carrega el resum del servidor (en obrir la pantalla, en canviar de pacient i en cada reloadKey nou).
+    LaunchedEffect(patientId, viewer, reloadKey) {
         loading = true
         error = null
         try {
-            summary = ApiClient.api.hiddenCost(ApiClient.patientId)
+            summary = ApiClient.api.hiddenCost(patientId, viewer)
             // Si la llista falla, el resum es mostra igualment (sense el detall de cada categoria)
             expenses = try {
-                ApiClient.api.expenses(ApiClient.patientId)
+                ApiClient.api.expenses(patientId)
                     .sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
             } catch (e: Exception) {
                 emptyList()
             }
+        } catch (e: HttpException) {
+            summary = null
+            error = if (e.code() == 403) NO_CONSENT_MSG else "No s'han pogut carregar les dades (error ${e.code()})."
         } catch (e: Exception) {
             error = "No s'ha pogut connectar amb el servidor. " +
                 "Comprova que el backend està engegat a 10.0.2.2:8000.\n(${e.message})"
@@ -171,13 +188,13 @@ fun CostScreen(modifier: Modifier = Modifier) {
                     HeadlineCard(data)
                     WaitInfoCard(data)
                     DistributionCard(data)
-                    BreakdownCard(data, expenses)
+                    BreakdownCard(data, expenses, isClinician)
                 }
             }
         }
 
         // El formulari sempre es mostra; en afegir una despesa es recarrega el resum.
-        AddExpenseCard(onAdded = { reloadKey++ })
+        AddExpenseCard(patientId = patientId, viewer = viewer, onAdded = { reloadKey++ })
     }
 }
 
@@ -360,16 +377,16 @@ private fun DistributionCard(data: HiddenCost) {
 
 // Targeta amb el desglossament per categories (desplegables amb la llista de despeses).
 @Composable
-private fun BreakdownCard(data: HiddenCost, expenses: List<Expense>) {
+private fun BreakdownCard(data: HiddenCost, expenses: List<Expense>, isClinician: Boolean) {
     Card(Modifier.fillMaxWidth(), shape = CardShape) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "Les teves despeses",
+                if (isClinician) "Despeses" else "Les teves despeses",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             if (data.byCategory.isEmpty()) {
-                Text("Encara no has registrat cap despesa.")
+                Text(if (isClinician) "Encara no s'ha registrat cap despesa." else "Encara no has registrat cap despesa.")
             } else {
                 Text(
                     "Toca una categoria per veure'n el detall.",
@@ -383,7 +400,7 @@ private fun BreakdownCard(data: HiddenCost, expenses: List<Expense>) {
             data.byCategory.entries
                 .sortedByDescending { it.value }
                 .forEach { (key, amount) ->
-                    CategoryRow(key, amount, byCategory[key].orEmpty())
+                    CategoryRow(key, amount, byCategory[key].orEmpty(), isClinician)
                 }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -404,9 +421,9 @@ private fun BreakdownCard(data: HiddenCost, expenses: List<Expense>) {
 private const val PREVIEW_COUNT = 5
 
 // Fila d'una categoria, desplegable: a dins, totes les seves despeses (les més recents primer).
-// Les afegides des de l'app porten l'etiqueta "Afegida per tu".
+// Les afegides des de l'app porten una etiqueta amb qui les ha afegit (pacient o metge).
 @Composable
-private fun CategoryRow(key: String, amount: Double, items: List<Expense>) {
+private fun CategoryRow(key: String, amount: Double, items: List<Expense>, isClinician: Boolean) {
     var expanded by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
     val color = colorFor(key)
@@ -455,13 +472,13 @@ private fun CategoryRow(key: String, amount: Double, items: List<Expense>) {
             ) {
                 if (items.isEmpty()) {
                     Text(
-                        "No hi ha cap despesa en aquesta categoria.",
+                        if (isClinician) "Encara no s'hi ha afegit cap despesa." else "Encara no hi has afegit cap despesa.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 val visible = if (showAll) items else items.take(PREVIEW_COUNT)
-                visible.forEach { e -> ExpenseItem(e, color) }
+                visible.forEach { e -> ExpenseItem(e) }
 
                 if (items.size > PREVIEW_COUNT) {
                     TextButton(onClick = { showAll = !showAll }) {
@@ -475,7 +492,7 @@ private fun CategoryRow(key: String, amount: Double, items: List<Expense>) {
 
 // Una despesa dins de la llista d'una categoria.
 @Composable
-private fun ExpenseItem(e: Expense, color: Color) {
+private fun ExpenseItem(e: Expense) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             val title = e.description?.takeIf { it.isNotBlank() } ?: (categoryLabels[e.category] ?: e.category)
@@ -489,14 +506,21 @@ private fun ExpenseItem(e: Expense, color: Color) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (e.source == "app") {
+                // Qui l'ha afegida: "pacient" (o "app", format antic) o "metge". Les sintètiques no porten etiqueta.
+                val addedBy: Pair<String, Color>? = when (e.source) {
+                    "pacient", "app" -> "Afegit pel pacient" to AddedByPatient
+                    "metge" -> "Afegit pel metge" to AddedByClinician
+                    else -> null
+                }
+                if (addedBy != null) {
                     Spacer(Modifier.width(6.dp))
-                    Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = 0.15f)) {
+                    Surface(shape = RoundedCornerShape(50), color = addedBy.second.copy(alpha = 0.12f)) {
                         Text(
-                            "Afegida per tu",
+                            addedBy.first,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                             style = MaterialTheme.typography.labelSmall,
-                            color = color,
+                            fontWeight = FontWeight.SemiBold,
+                            color = addedBy.second,
                         )
                     }
                 }
@@ -508,12 +532,14 @@ private fun ExpenseItem(e: Expense, color: Color) {
 
 // Formulari per afegir una despesa nova.
 @Composable
-private fun AddExpenseCard(onAdded: () -> Unit) {
-    var category by remember { mutableStateOf("fisioterapia") }
-    var amountText by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+private fun AddExpenseCard(patientId: String, viewer: String, onAdded: () -> Unit) {
+    val isClinician = viewer == "clinician"
+    // El formulari és de cada pacient: si canvia, es buida
+    var category by remember(patientId) { mutableStateOf("fisioterapia") }
+    var amountText by remember(patientId) { mutableStateOf("") }
+    var description by remember(patientId) { mutableStateOf("") }
+    var sending by remember(patientId) { mutableStateOf(false) }
+    var message by remember(patientId) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     // Per a cures informals s'introdueixen hores en lloc d'euros.
@@ -521,7 +547,10 @@ private fun AddExpenseCard(onAdded: () -> Unit) {
 
     Card(Modifier.fillMaxWidth(), shape = CardShape) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Afegir despesa", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (isClinician) "Afegir despesa (com a equip clínic)" else "Afegir despesa",
+                style = MaterialTheme.typography.titleMedium,
+            )
 
             // Xips de categoria, 2 per fila perquè els textos llargs hi càpiguen.
             categoryLabels.entries.chunked(2).forEach { rowItems ->
@@ -572,16 +601,23 @@ private fun AddExpenseCard(onAdded: () -> Unit) {
                         amountEur = if (isHours) null else number,
                         hours = if (isHours) number else null,
                         description = description.trim(),
+                        addedBy = if (isClinician) "clinician" else "patient",
                     )
                     sending = true
                     message = null
                     scope.launch {
                         try {
-                            val created = ApiClient.api.addExpense(ApiClient.patientId, expense)
+                            val created = ApiClient.api.addExpense(patientId, expense)
                             message = "Despesa afegida (${formatEur(created.amountEur)})."
                             amountText = ""
                             description = ""
                             onAdded()   // recarrega el resum
+                        } catch (e: HttpException) {
+                            message = if (e.code() == 403) {
+                                NO_CONSENT_MSG
+                            } else {
+                                "No s'ha pogut desar la despesa (error ${e.code()})."
+                            }
                         } catch (e: Exception) {
                             message = "No s'ha pogut desar la despesa: ${e.message}"
                         }
