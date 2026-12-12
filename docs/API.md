@@ -43,7 +43,7 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | GET | `/patients/{id}/prediction/tomorrow` | Risc de fatiga alta demà + motius + "I si...?" (accepta paràmetres de simulador) | `predictTomorrow` (sense camps nous encara) |
 | GET | `/patients/{id}/prediction/week?days=7` | Semàfor dels propers dies per planificar (accepta `as_of` per a la demo) | no |
 | GET | `/patients/{id}/triggers` | Desencadenants personals vs mitjana | `triggers` |
-| GET | `/patients/{id}/expenses` | Llista de despeses | no |
+| GET | `/patients/{id}/expenses` | Llista de despeses (camp `source`) | `expenses` |
 | POST | `/patients/{id}/expenses` | Afegir una despesa | `addExpense` |
 | GET | `/patients/{id}/aid` | Sol·licituds d'ajut | no |
 | POST | `/patients/{id}/aid` | Afegir una sol·licitud d'ajut | no |
@@ -402,10 +402,13 @@ Llista de despeses, de la més recent a la més antiga.
 
 ```json
 [
-  {"id": 812, "patient_id": "P001", "date": "2026-12-07", "category": "cures_informals", "amount_eur": 64.0, "hours": 6.4, "description": "Hores de cura d'un familiar"},
-  {"id": 811, "patient_id": "P001", "date": "2026-12-07", "category": "fisioterapia", "amount_eur": 48.5, "hours": null, "description": "Sessió de fisioteràpia"}
+  {"id": 9252, "patient_id": "P001", "date": "2026-12-12", "category": "fisioterapia", "amount_eur": 45.0, "hours": null, "description": "Sessió extra", "source": "app"},
+  {"id": 812, "patient_id": "P001", "date": "2026-12-07", "category": "cures_informals", "amount_eur": 64.0, "hours": 6.4, "description": "Hores de cura d'un familiar", "source": "sintetic"}
 ]
 ```
+
+`source`: `"app"` = afegida per la persona amb `POST /expenses`; `"sintetic"` = dades d'exemple.
+L'app ho fa servir per a la fila desplegable **"Afegits"** del desglossament (pantalla Cost ocult).
 
 Errors: `404`.
 

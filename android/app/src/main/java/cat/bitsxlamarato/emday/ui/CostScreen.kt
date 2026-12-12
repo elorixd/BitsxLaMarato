@@ -1,5 +1,6 @@
 package cat.bitsxlamarato.emday.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cat.bitsxlamarato.emday.data.ApiClient
+import cat.bitsxlamarato.emday.data.Expense
 import cat.bitsxlamarato.emday.data.ExpenseIn
 import cat.bitsxlamarato.emday.data.HiddenCost
 import kotlinx.coroutines.launch
@@ -71,6 +73,8 @@ private fun parseNumber(text: String): Double? =
 fun CostScreen(modifier: Modifier = Modifier) {
     // Estat de la pantalla
     var summary by remember { mutableStateOf<HiddenCost?>(null) }
+    // Despeses afegides per la persona des de l'app (per a la fila desplegable "Afegits")
+    var added by remember { mutableStateOf<List<Expense>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     // Cada cop que incrementem aquest número es torna a carregar el resum.
@@ -82,6 +86,12 @@ fun CostScreen(modifier: Modifier = Modifier) {
         error = null
         try {
             summary = ApiClient.api.hiddenCost(ApiClient.patientId)
+            // Si la llista falla, el resum es mostra igualment (sense la fila "Afegits")
+            added = try {
+                ApiClient.api.expenses(ApiClient.patientId).filter { it.source == "app" }
+            } catch (e: Exception) {
+                emptyList()
+            }
         } catch (e: Exception) {
             error = "No s'ha pogut connectar amb el servidor. " +
                 "Comprova que el backend està engegat a 10.0.2.2:8000.\n(${e.message})"
@@ -113,7 +123,7 @@ fun CostScreen(modifier: Modifier = Modifier) {
                 if (data != null) {
                     HeadlineCard(data)
                     WaitInfoCard(data)
-                    BreakdownCard(data)
+                    BreakdownCard(data, added)
                 }
             }
         }
@@ -203,7 +213,7 @@ private fun WaitInfoCard(data: HiddenCost) {
 
 // Targeta amb el desglossament per categories.
 @Composable
-private fun BreakdownCard(data: HiddenCost) {
+private fun BreakdownCard(data: HiddenCost, added: List<Expense>) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Desglossament", style = MaterialTheme.typography.titleMedium)
@@ -216,6 +226,7 @@ private fun BreakdownCard(data: HiddenCost) {
                     Text(formatEur(amount), fontWeight = FontWeight.Bold)
                 }
             }
+            if (added.isNotEmpty()) AddedExpensesRow(added)
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth()) {
                 Text("Total", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
@@ -225,6 +236,49 @@ private fun BreakdownCard(data: HiddenCost) {
                 "Hores de cures informals: ${String.format(Locale.forLanguageTag("ca-ES"), "%,.1f", data.informalCareHours)} h",
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+    }
+}
+
+// Fila desplegable "Afegits": les despeses que la persona ha afegit des de l'app.
+// Ja estan sumades a les categories de dalt; aquí es poden veure una a una.
+@Composable
+private fun AddedExpensesRow(added: List<Expense>) {
+    var expanded by remember { mutableStateOf(false) }
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${if (expanded) "▾" else "▸"} Afegits (${added.size})",
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(formatEur(added.sumOf { it.amountEur }), fontWeight = FontWeight.Bold)
+        }
+        if (expanded) {
+            Text(
+                "Ja inclosos a les categories de dalt.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            added.forEach { e ->
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        val hours = e.hours?.let { " · ${String.format(Locale.forLanguageTag("ca-ES"), "%,.1f", it)} h" } ?: ""
+                        Text("${categoryLabels[e.category] ?: e.category}$hours", style = MaterialTheme.typography.bodyMedium)
+                        val detail = listOfNotNull(e.date, e.description?.takeIf { it.isNotBlank() }).joinToString(" · ")
+                        Text(detail, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(formatEur(e.amountEur), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
     }
 }

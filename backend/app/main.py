@@ -348,7 +348,8 @@ def add_expense(patient_id: str, e: ExpenseIn):
     if amount is None:
         raise HTTPException(422, "Cal indicar l'import")
     new_id = db.execute(
-        "INSERT INTO expenses (patient_id, date, category, amount_eur, hours, description) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO expenses (patient_id, date, category, amount_eur, hours, description, source)"
+        " VALUES (?, ?, ?, ?, ?, ?, 'app')",
         (patient_id, e.date.isoformat(), e.category, round(amount, 2), e.hours, e.description),
     )
     return {"id": new_id, "amount_eur": round(amount, 2)}

@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS expenses (
     category TEXT NOT NULL,
     amount_eur REAL NOT NULL,
     hours REAL,
-    description TEXT
+    description TEXT,
+    source TEXT DEFAULT 'sintetic'  -- 'app' = afegit per la persona des de l'app
 );
 CREATE TABLE IF NOT EXISTS aid_applications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,7 +84,8 @@ CREATE TABLE IF NOT EXISTS prediction_log (
 """
 
 # Columnes afegides després de la primera versió: s'afegeixen a les BD antigues
-MIGRATIONS = [("daily_logs", "perceived_triggers", "TEXT DEFAULT ''")]
+MIGRATIONS = [("daily_logs", "perceived_triggers", "TEXT DEFAULT ''"),
+              ("expenses", "source", "TEXT DEFAULT 'sintetic'")]
 
 
 @contextmanager

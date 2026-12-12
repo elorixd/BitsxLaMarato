@@ -85,6 +85,17 @@ data class ExpenseIn(
     val date: String? = null,
 )
 
+/** Una despesa de la llista (GET /patients/{id}/expenses). */
+data class Expense(
+    val id: Int,
+    val date: String,
+    val category: String,
+    @SerializedName("amount_eur") val amountEur: Double,
+    val hours: Double? = null,
+    val description: String? = null,
+    val source: String? = null,   // "app" = afegida per la persona des de l'app; "sintetic" = dades d'exemple
+)
+
 data class ExpenseCreated(val id: Int, @SerializedName("amount_eur") val amountEur: Double)
 
 data class AidCost(
@@ -198,6 +209,9 @@ interface EmApi {
 
     @GET("patients/{id}/triggers")
     suspend fun triggers(@Path("id") id: String): TriggersResponse
+
+    @GET("patients/{id}/expenses")
+    suspend fun expenses(@Path("id") id: String): List<Expense>
 
     @POST("patients/{id}/expenses")
     suspend fun addExpense(@Path("id") id: String, @Body e: ExpenseIn): ExpenseCreated
