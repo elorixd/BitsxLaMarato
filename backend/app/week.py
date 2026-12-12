@@ -15,6 +15,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from .features import build_prediction_row
+from . import uhthoff
 from .model import PersonalModel, explain
 
 WEEKDAYS_CA = ["dilluns", "dimarts", "dimecres", "dijous", "divendres", "dissabte", "diumenge"]
@@ -33,7 +34,8 @@ def usual_day(logs: pd.DataFrame) -> dict:
 
 
 def predict_week(model: PersonalModel, logs: pd.DataFrame, weather: pd.DataFrame,
-                 days: int = 7, today: date | None = None) -> dict:
+                 days: int = 7, today: date | None = None,
+                 uhthoff_model: PersonalModel | None = None) -> dict:
     today = today or date.today()
     w = weather.copy()
     w["date"] = pd.to_datetime(w["date"]).dt.date
@@ -67,6 +69,9 @@ def predict_week(model: PersonalModel, logs: pd.DataFrame, weather: pd.DataFrame
             "tmin": round(float(w.loc[d, "tmin"]), 1),
             "based_on": based_on,
         })
+        if uhthoff_model is not None:  # risc de pseudobrot (calor) per a aquell dia
+            u = uhthoff.predict(uhthoff_model, row)
+            out[-1]["pseudobrot"] = {"probability": u["probability"], "risk_level": u["risk_level"]}
     return {"days": out, **plan(out)}
 
 

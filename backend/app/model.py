@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -29,11 +30,17 @@ def _sigmoid(z):
     return 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
 
 
-def fit_logistic(X: np.ndarray, y: np.ndarray, prior: np.ndarray | None = None, lam: float = 1.0,
-                 intercept_lam: float = 0.01, iters: int = 50) -> np.ndarray:
-    """Regressió logística amb penalització lam * ||w - prior||^2 (Newton-Raphson).
+def fit_logistic_with_cov(X: np.ndarray, y: np.ndarray, prior: np.ndarray | None = None, lam: float = 1.0,
+                          intercept_lam: float = 0.01, iters: int = 50,
+                          prior_cov: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Regressió logística MAP + covariància a posteriori (aproximació de Laplace).
 
-    X ja ha d'incloure una primera columna d'1 (intercept).
+    Penalització lam * ||w - prior||^2  <=>  prior gaussià N(prior, diag(1/(2*pen))).
+    La covariància és la inversa del hessià final (dades + 2*diag(pen)).
+
+    Si es dona `prior_cov` (incertesa addicional del propi prior, p. ex. la del model
+    poblacional), només s'usa per calcular la covariància final: precisió del prior =
+    inv(diag(1/(2*pen)) + prior_cov). Els pesos (MAP) no canvien.
     """
     n, d = X.shape
     prior = np.zeros(d) if prior is None else prior
@@ -48,7 +55,32 @@ def fit_logistic(X: np.ndarray, y: np.ndarray, prior: np.ndarray | None = None, 
         w -= step
         if np.max(np.abs(step)) < 1e-6:
             break
-    return w
+    p = _sigmoid(X @ w)
+    H_data = (X * (p * (1 - p))[:, None]).T @ X
+    prior_prec = np.diag(2 * pen) if prior_cov is None else np.linalg.inv(np.diag(1 / (2 * pen)) + prior_cov)
+    cov = np.linalg.inv(H_data + prior_prec)
+    return w, (cov + cov.T) / 2
+
+
+def fit_logistic(X: np.ndarray, y: np.ndarray, prior: np.ndarray | None = None, lam: float = 1.0,
+                 intercept_lam: float = 0.01, iters: int = 50) -> np.ndarray:
+    """Regressió logística amb penalització lam * ||w - prior||^2 (Newton-Raphson).
+
+    X ja ha d'incloure una primera columna d'1 (intercept).
+    Retorna només els pesos; per tenir també la covariància: fit_logistic_with_cov.
+    """
+    return fit_logistic_with_cov(X, y, prior=prior, lam=lam, intercept_lam=intercept_lam, iters=iters)[0]
+
+
+def _prior_cov(d: int, strength: float) -> np.ndarray:
+    """Covariància del prior personal: N(pop.w, 1/(2*pen)) amb pen = strength (intercept: strength/2)."""
+    pen = np.full(d, strength)
+    pen[0] = strength / 2
+    return np.diag(1 / (2 * pen))
+
+
+def _z_crit(level: float) -> float:
+    return NormalDist().inv_cdf(0.5 + level / 2)
 
 
 @dataclass
@@ -76,25 +108,30 @@ class Scaler:
 class PopulationModel:
     scaler: Scaler
     w: np.ndarray
+    cov: np.ndarray | None = None  # covariància a posteriori dels pesos (Laplace); None en models antics
 
     @classmethod
     def train(cls, table: pd.DataFrame, lam: float = 1.0) -> "PopulationModel":
         scaler = Scaler.fit(table)
-        w = fit_logistic(scaler.transform(table), table["y"].to_numpy(float), lam=lam)
-        return cls(scaler, w)
+        w, cov = fit_logistic_with_cov(scaler.transform(table), table["y"].to_numpy(float), lam=lam)
+        return cls(scaler, w, cov)
 
     def predict(self, df_or_row) -> np.ndarray:
         return _sigmoid(self.scaler.transform(df_or_row) @ self.w)
 
     def save(self, path=config.MODEL_PATH) -> None:
-        path.write_text(json.dumps({"features": FEATURES, "mean": self.scaler.mean.tolist(),
-                                    "std": self.scaler.std.tolist(), "w": self.w.tolist()}, indent=2))
+        d = {"features": FEATURES, "mean": self.scaler.mean.tolist(),
+             "std": self.scaler.std.tolist(), "w": self.w.tolist()}
+        if self.cov is not None:
+            d["cov"] = self.cov.tolist()
+        path.write_text(json.dumps(d, indent=2))
 
     @classmethod
     def load(cls, path=config.MODEL_PATH) -> "PopulationModel":
         d = json.loads(path.read_text())
         assert d["features"] == FEATURES, "Les features han canviat: torna a entrenar (scripts/train.py)"
-        return cls(Scaler(np.array(d["mean"]), np.array(d["std"])), np.array(d["w"]))
+        cov = np.array(d["cov"]) if d.get("cov") is not None else None  # els JSON antics no en tenen
+        return cls(Scaler(np.array(d["mean"]), np.array(d["std"])), np.array(d["w"]), cov)
 
 
 @dataclass
@@ -103,19 +140,47 @@ class PersonalModel:
     w: np.ndarray
     n_days: int
     baseline: dict = field(default_factory=dict)  # valors habituals de la persona
+    cov: np.ndarray | None = None  # covariància a posteriori dels pesos (Laplace)
 
     @classmethod
     def train(cls, pop: PopulationModel, table: pd.DataFrame,
               strength: float = PERSONAL_PRIOR_STRENGTH) -> "PersonalModel":
+        d = len(pop.w)
         if len(table) == 0:
-            return cls(pop, pop.w.copy(), 0, dict(zip(FEATURES, pop.scaler.mean)))
+            # Cold start: només sabem el prior N(pop.w, 1/(2*pen)) (+ incertesa del poblacional)
+            cov = _prior_cov(d, strength) + (pop.cov if pop.cov is not None else 0.0)
+            return cls(pop, pop.w.copy(), 0, dict(zip(FEATURES, pop.scaler.mean)), cov)
         X = pop.scaler.transform(table)
-        w = fit_logistic(X, table["y"].to_numpy(float), prior=pop.w, lam=strength, intercept_lam=strength / 2)
+        w, cov = fit_logistic_with_cov(X, table["y"].to_numpy(float), prior=pop.w, lam=strength,
+                                       intercept_lam=strength / 2, prior_cov=pop.cov)
         baseline = table[FEATURES].median().to_dict()
-        return cls(pop, w, len(table), baseline)
+        return cls(pop, w, len(table), baseline, cov)
 
     def predict(self, df_or_row) -> np.ndarray:
         return _sigmoid(self.pop.scaler.transform(df_or_row) @ self.w)
+
+    def predict_interval(self, df_or_row, level: float = 0.90) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Probabilitat i interval de credibilitat (p, lo, hi) al nivell `level`.
+
+        Aproximació de Laplace: els pesos són ~ N(w, cov), així que el logit
+        z = x·w és ~ N(z, x^T cov x) i l'interval és sigmoid(z -/+ zcrit*sd).
+
+        Important: és incertesa del MODEL (epistèmica: "quant estem segurs del teu
+        risc"), no del resultat. Un risc del 40% amb interval [35%, 45%] vol dir que
+        estem força segurs que el risc és ~40%; demà igualment pot ser un dia bo o
+        dolent. Amb pocs dies registrats l'interval és ample i s'estreny a mesura
+        que el model coneix la persona; també s'eixampla en dies poc habituals
+        (valors lluny dels que hem vist).
+        Si el model no té covariància, lo = hi = p.
+        """
+        X = self.pop.scaler.transform(df_or_row)
+        z = X @ self.w
+        p = _sigmoid(z)
+        if self.cov is None:
+            return p, p.copy(), p.copy()
+        sd = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", X, self.cov, X), 0.0))
+        k = _z_crit(level)
+        return p, _sigmoid(z - k * sd), _sigmoid(z + k * sd)
 
     def contributions(self, row: dict) -> dict[str, float]:
         """Aportació de cada factor (log-odds) respecte a un dia habitual de la persona."""
@@ -202,6 +267,33 @@ def describe(feature: str, row: dict) -> str:
     }[feature]
 
 
+# Llindars de confiança (amplada de l'interval al 90%, ajustats amb la BD real)
+CONF_LOW_WIDTH = 0.35
+CONF_HIGH_WIDTH = 0.15
+CONF_MIN_DAYS = 14
+CONF_HIGH_DAYS = 60
+
+
+def confidence_label(width: float, n_days: int) -> str:
+    """"alta" / "mitjana" / "baixa" segons l'amplada de l'interval i els dies de personalització."""
+    if width > CONF_LOW_WIDTH or n_days < CONF_MIN_DAYS:
+        return "baixa"
+    if width < CONF_HIGH_WIDTH and n_days >= CONF_HIGH_DAYS:
+        return "alta"
+    return "mitjana"
+
+
+def confidence_message(label: str, n_days: int) -> str:
+    if label == "alta":
+        return "Confiança alta: et coneixem bé."
+    if label == "mitjana":
+        return "Confiança mitjana."
+    if n_days < CONF_MIN_DAYS:
+        return (f"Confiança baixa: encara t'estic coneixent ({n_days} dies de registre). "
+                "Cada registre m'ajuda.")
+    return "Confiança baixa: és un dia poc habitual per a tu."
+
+
 def explain(model: PersonalModel, row: dict, min_effect: float = 0.10, top: int = 3) -> dict:
     p = float(model.predict(row)[0])
     contrib = model.contributions(row)
@@ -213,8 +305,16 @@ def explain(model: PersonalModel, row: dict, min_effect: float = 0.10, top: int 
         tip = TIPS.get(r["factor"])
         if tip and tip not in tips:
             tips.append(tip)
+    interval = confidence = None
+    if getattr(model, "cov", None) is not None:
+        level = 0.90
+        _, lo, hi = model.predict_interval(row, level)
+        lo, hi = float(lo[0]), float(hi[0])
+        label = confidence_label(hi - lo, model.n_days)
+        interval = {"low": round(lo, 3), "high": round(hi, 3), "level": level}
+        confidence = {"label": label, "message": confidence_message(label, model.n_days)}
     return {"probability": round(p, 3), "risk_level": risk_level(p), "reasons": up, "protective": down,
-            "tips": tips, "personalization_days": model.n_days}
+            "tips": tips, "personalization_days": model.n_days, "interval": interval, "confidence": confidence}
 
 
 # Consells generals d'autogestió de l'energia (no són consells clínics)

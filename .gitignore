@@ -83,3 +83,6 @@ android/app/build/
 android/build/
 *.iml
 .DS_Store
+
+# IDE
+.idea/

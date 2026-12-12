@@ -246,6 +246,9 @@ Exemple: `GET /patients/P001/prediction/tomorrow?sleep_tonight=8&activity_today=
 - `personalization_days`: quants dies ha fet servir el model personal (0 = model poblacional pur).
 - `tips` (**nou**): consells generals d'autogestió de l'energia lligats als motius. No són consells clínics.
 - `what_if` (**nou**): fins a 3 escenaris que la persona pot **planificar** (son d'aquesta nit, activitat i estrès d'avui; mai la meteo), ordenats per impacte. `probability` = risc si fes això; `delta` = canvi respecte al risc actual (negatiu = baixa). Suggeriment a l'app: "Si aquesta nit dorms 8 hores → 58% (−6 punts)".
+- `prediction.interval` (**nou**): `{"low", "high", "level": 0.9}`. Interval del 90% de la probabilitat (incertesa del model, no del resultat). Suggeriment: "Risc 40% (entre 30% i 52%)". Pot ser `null`.
+- `prediction.confidence` (**nou**): `{"label": "alta"|"mitjana"|"baixa", "message"}`. Amb pocs dies de registre: "Confiança baixa: encara t'estic coneixent (7 dies de registre). Cada registre m'ajuda."
+- `pseudobrot` (**nou**, al nivell superior, al costat de `prediction`): risc de **pseudobrot** (fenomen d'Uhthoff: empitjorament temporal de símptomes coneguts amb la calor, <24 h). Model propi amb les mateixes variables. `{"probability", "risk_level" ("baix" <10%, "moderat" 10–30%, "alt" ≥30%), "reasons" (només meteo), "message", "info", "personalization_days"}`. Exemple amb 34 °C: "Demà hi ha risc de pseudobrot per la calor (34 °C): poden aparèixer temporalment símptomes com visió borrosa o formigueig. Cedeixen quan el cos es refreda. Mantén-te fresc." Mostreu `info` en un "Què és?" desplegable. Amb alerta clínica no hi és.
 - `assumptions` (**nou**): amb quins valors s'ha calculat. `sleep_tonight_is_usual = true` vol dir que s'ha suposat el son habitual (mostreu "Suposant que dorms les teves 7,5 h habituals").
 - Els factors poden incloure `sleep_tonight_deficit` ("Previsió de poc son aquesta nit (5.0 h)") quan se simula poc son.
 - `weather_tomorrow.source`: `"open-meteo"` o `"synthetic"` (sense internet).
@@ -308,6 +311,7 @@ de manera que les diferències entre dies vénen de la meteo.
   i a sota `plan_message`. En tocar un dia, `reasons`.
 - Si hi ha alerta clínica: `days: []` i `clinical_alert` amb el missatge (com a `/prediction/tomorrow`).
 - `based_on`: `"registre d'avui"` (només el primer dia) o `"dia habitual"`.
+- Cada dia porta també `pseudobrot: {"probability", "risk_level"}` (risc de pseudobrot per la calor aquell dia).
 
 Errors: `404`, `409` (sense registres), `422`.
 

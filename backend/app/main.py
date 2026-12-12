@@ -16,7 +16,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from . import config, cost, db, feedback, perceived
+from . import config, cost, db, feedback, perceived, uhthoff
 from .features import build_prediction_row, build_training_table
 from .model import PersonalModel, PopulationModel, _with, explain, what_if
 from .weather import get_weather, tomorrow_forecast
@@ -36,6 +36,9 @@ def bootstrap() -> None:
     db.init_db()
     if not config.MODEL_PATH.exists():
         train_population().save()
+    if not uhthoff.MODEL_PATH.exists():  # model de pseudobrot (fenomen d'Uhthoff)
+        logs = db.query_df("SELECT * FROM daily_logs")
+        uhthoff.train_population(uhthoff.build_table(logs, weather_for(logs))).save(uhthoff.MODEL_PATH)
     if db.query_df("SELECT COUNT(*) AS n FROM prediction_log")["n"].iloc[0] == 0:
         # Historial de prediccions (honest) perquè la demo ja tingui "encert" acumulat
         logs = db.query_df("SELECT * FROM daily_logs")
@@ -65,6 +68,20 @@ def personal_model(patient_id: str, n_logs: int, last_date: str) -> PersonalMode
         return PersonalModel.train(population(), pd.DataFrame())
     table = build_training_table(logs, weather_for(logs))
     return PersonalModel.train(population(), table)
+
+
+@lru_cache(maxsize=1)
+def uhthoff_population() -> PopulationModel:
+    return uhthoff.load_population()
+
+
+@lru_cache(maxsize=256)
+def uhthoff_model(patient_id: str, n_logs: int, last_date: str) -> PersonalModel:
+    """Model personal de pseudobrot (mateixa idea que personal_model)."""
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ?", (patient_id,))
+    if len(logs) < 2:
+        return uhthoff.personal(uhthoff_population(), pd.DataFrame())
+    return uhthoff.personal(uhthoff_population(), uhthoff.build_table(logs, weather_for(logs)))
 
 
 @app.on_event("startup")
@@ -241,6 +258,8 @@ def predict_tomorrow(
         "date": tomorrow.isoformat(),
         "based_on_log_date": last["date"],
         "prediction": result,
+        # Risc de pseudobrot (fenomen d'Uhthoff): empitjorament temporal amb la calor (<24 h)
+        "pseudobrot": uhthoff.predict(uhthoff_model(patient_id, len(logs), str(logs["date"].iloc[-1])), row),
         "weather_tomorrow": {k: (round(w_tomorrow[k], 1) if k != "source" else w_tomorrow[k])
                              for k in ["tmax", "tmin", "humidity", "pressure", "daylight_h", "source"]},
         "assumptions": {
@@ -275,11 +294,12 @@ def predict_week_endpoint(
     if alert:
         return {"days": [], "clinical_alert": alert}
     model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
+    model_u = uhthoff_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
     if as_of is None:
         weather = tomorrow_forecast(days_ahead=days)
     else:
         weather = get_weather(as_of - timedelta(days=3), as_of + timedelta(days=days))
-    result = predict_week(model, logs, weather, days=days, today=as_of)
+    result = predict_week(model, logs, weather, days=days, today=as_of, uhthoff_model=model_u)
     return {**result, "as_of": (as_of or date.today()).isoformat(), "demo_mode": as_of is not None,
             "clinical_alert": None,
             "disclaimer": "Orientatiu. Els dies llunyans depenen de la previsió meteo, que és menys fiable."}

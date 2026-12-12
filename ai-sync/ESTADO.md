@@ -85,6 +85,15 @@ Principios: privacidad por diseño y modelos interpretables.
 - **Calibración** (`python -m scripts.calibration`): error medio 1,9 puntos (ECE 0,019). Gráfico `docs/img/calibration.png`.
 - 26 tests pasan.
 
+## Novedades parte de IA (2026-12-12, ~13:30)
+
+- **Pseudobrot (Uhthoff)**: modelo propio (`app/uhthoff.py`), AUC personal 0,93 (vs 0,82 solo calor).
+  `prediction/tomorrow` devuelve `pseudobrot`; cada día del semáforo semanal también.
+- **Incertidumbre**: `prediction.interval` (90%) y `prediction.confidence` (alta/mitjana/baixa + mensaje).
+- **Alerta de cambio de tendencia** (`app/trend.py`): módulo y tests hechos, **todavía NO conectado a la API**
+  (la evaluación de parámetros con `scripts/eval_trend.py` quedó a medias al cerrar WSL).
+- 43 tests pasan.
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.
