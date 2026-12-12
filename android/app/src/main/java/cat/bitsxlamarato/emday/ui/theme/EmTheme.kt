@@ -15,6 +15,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -94,18 +98,46 @@ private val EmColorScheme = lightColorScheme(
     error = EmColors.RiskHigh,
 )
 
-/** Tema de l'app. S'aplica una sola vegada a MainActivity. */
-@Composable
-fun EmTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = EmColorScheme,
-        shapes = Shapes(
-            small = RoundedCornerShape(12.dp),
-            medium = RoundedCornerShape(16.dp),
-            large = RoundedCornerShape(20.dp),
-        ),
-        content = content,
+/**
+ * Mode simple (accessibilitat): `true` = lletra més gran, més contrast, menys colors i
+ * només l'essencial a cada pantalla. Cada pantalla el llegeix amb `LocalSimpleMode.current`.
+ */
+val LocalSimpleMode = staticCompositionLocalOf { false }
+
+// En mode simple el text secundari és gairebé negre (més contrast) i el fons és blanc.
+private val EmSimpleColorScheme = EmColorScheme.copy(
+    onSurfaceVariant = Color(0xFF263238),
+    background = Color.White,
+    surfaceVariant = Color(0xFFECEFF1),
+)
+
+/** Totes les mides de text multiplicades per [factor] (mode simple: lletra més gran). */
+private fun Typography.scaled(factor: Float): Typography {
+    fun TextStyle.s() = copy(fontSize = fontSize * factor, lineHeight = lineHeight * factor)
+    return copy(
+        displayLarge = displayLarge.s(), displayMedium = displayMedium.s(), displaySmall = displaySmall.s(),
+        headlineLarge = headlineLarge.s(), headlineMedium = headlineMedium.s(), headlineSmall = headlineSmall.s(),
+        titleLarge = titleLarge.s(), titleMedium = titleMedium.s(), titleSmall = titleSmall.s(),
+        bodyLarge = bodyLarge.s(), bodyMedium = bodyMedium.s(), bodySmall = bodySmall.s(),
+        labelLarge = labelLarge.s(), labelMedium = labelMedium.s(), labelSmall = labelSmall.s(),
     )
+}
+
+/** Tema de l'app. S'aplica a MainActivity; [simple] activa el mode simple per a tota l'app. */
+@Composable
+fun EmTheme(simple: Boolean = false, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalSimpleMode provides simple) {
+        MaterialTheme(
+            colorScheme = if (simple) EmSimpleColorScheme else EmColorScheme,
+            typography = if (simple) Typography().scaled(1.2f) else Typography(),
+            shapes = Shapes(
+                small = RoundedCornerShape(12.dp),
+                medium = RoundedCornerShape(16.dp),
+                large = RoundedCornerShape(20.dp),
+            ),
+            content = content,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -148,7 +180,30 @@ fun EmCard(
     }
 }
 
-/** Targeta destacada amb degradat (la xifra o el missatge principal d'una pantalla). */
+/**
+ * Targeta suau amb un color d'accent: fons tenyit molt lleuger, vora fina i text fosc.
+ * És l'alternativa tranquil·la als degradats saturats (menys estímul visual).
+ */
+@Composable
+fun EmAccentCard(
+    accent: Color,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = EmShapes.Card,
+        colors = CardDefaults.cardColors(
+            containerColor = accent.copy(alpha = 0.08f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+/** Targeta destacada amb degradat (la xifra o el missatge principal d'una pantalla). Fer-la servir poc. */
 @Composable
 fun EmHeroCard(
     colors: List<Color>,

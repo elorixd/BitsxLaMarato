@@ -3,6 +3,7 @@ package cat.bitsxlamarato.emday.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBox
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -47,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -116,12 +120,12 @@ fun LoginScreen(onLogin: (Session) -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset(y = (-28).dp)
+                .offset(y = (-24).dp)
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             LoginRoleCard(
-                emoji = "🙋",
+                icon = Icons.Filled.Person,
                 title = "Sóc pacient",
                 subtitle = "Registro el meu dia, veig la previsió de demà, les meves dades i el cost ocult.",
                 accent = EmColors.Teal,
@@ -156,10 +160,10 @@ fun LoginScreen(onLogin: (Session) -> Unit) {
             }
 
             LoginRoleCard(
-                emoji = "🩺",
+                icon = Icons.Filled.AccountBox,
                 title = "Sóc de l'equip clínic",
                 subtitle = "Metge/essa o infermer/a. Veig els meus pacients que m'han donat permís: el mateix que veuen ells.",
-                accent = EmColors.Orange,
+                accent = EmColors.Teal,
                 selected = role == Session.ROLE_CLINICIAN,
                 onClick = { role = Session.ROLE_CLINICIAN; error = null },
             ) {
@@ -180,7 +184,7 @@ fun LoginScreen(onLogin: (Session) -> Unit) {
                 LoginEnterButton(
                     text = "Entrar com a equip clínic",
                     loading = false,
-                    color = EmColors.Orange,
+                    color = EmColors.Teal,
                     onClick = { enterAsClinician() },
                 )
             }
@@ -211,93 +215,42 @@ fun LoginScreen(onLogin: (Session) -> Unit) {
     }
 }
 
-// Capçalera amb degradat verd-blau, la cinta taronja de l'EM i el nom de l'app.
+// Capçalera tranquil·la: fons verd-blau suau, la cinta de l'EM petita i el nom de l'app.
 @Composable
 private fun LoginHeader() {
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp))
-            .background(Brush.linearGradient(listOf(EmColors.Teal, EmColors.TealLight)))
-            .padding(start = 24.dp, end = 24.dp, top = 48.dp, bottom = 56.dp),
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .background(Brush.verticalGradient(listOf(EmColors.Teal, EmColors.Teal.copy(alpha = 0.92f))))
+            .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Cercles decoratius suaus
-        Box(
-            Modifier
-                .size(160.dp)
-                .align(Alignment.TopEnd)
-                .offset(x = 60.dp, y = (-70).dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f)),
-        )
-        Box(
-            Modifier
-                .size(90.dp)
-                .align(Alignment.BottomStart)
-                .offset(x = (-40).dp, y = 30.dp)
-                .clip(CircleShape)
-                .background(EmColors.OrangeLight.copy(alpha = 0.25f)),
-        )
-
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // "Logo": cinta taronja dins d'un cercle blanc
-            Surface(
-                shape = CircleShape,
-                color = Color.White,
-                shadowElevation = 6.dp,
-                modifier = Modifier.size(76.dp),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(6.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(EmColors.OrangeLight, EmColors.Orange))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("🎗️", fontSize = 34.sp)
-                }
+        // "Logo": cinta de l'EM dins d'un cercle blanc
+        Surface(shape = CircleShape, color = Color.White, modifier = Modifier.size(52.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("🎗️", fontSize = 24.sp)
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "El meu dia amb EM",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                "Anticipar la fatiga, entendre-la i fer visible el cost ocult.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.9f),
-                textAlign = TextAlign.Center,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LoginHeaderChip("🔮 Previsió de demà")
-                LoginHeaderChip("💶 Cost ocult")
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Qui ets?",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-            )
         }
-    }
-}
-
-@Composable
-private fun LoginHeaderChip(text: String) {
-    Surface(shape = EmShapes.Pill, color = Color.White.copy(alpha = 0.18f)) {
+        Spacer(Modifier.height(2.dp))
         Text(
-            text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelMedium,
+            "El meu dia amb EM",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            "Anticipar la fatiga, entendre-la i fer visible el cost ocult.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.88f),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Qui ets?",
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = Color.White,
         )
@@ -307,7 +260,7 @@ private fun LoginHeaderChip(text: String) {
 // Targeta gran de rol. Quan està seleccionada, s'obre amb el formulari a dins.
 @Composable
 private fun LoginRoleCard(
-    emoji: String,
+    icon: ImageVector,
     title: String,
     subtitle: String,
     accent: Color,
@@ -319,8 +272,8 @@ private fun LoginRoleCard(
         modifier = Modifier.fillMaxWidth(),
         shape = EmShapes.Card,
         colors = CardDefaults.cardColors(containerColor = EmColors.Surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 6.dp else 2.dp),
-        border = if (selected) BorderStroke(2.dp, accent) else null,
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) accent else Color(0xFFE1E6EA)),
     ) {
         Column {
             Row(
@@ -332,12 +285,12 @@ private fun LoginRoleCard(
             ) {
                 Box(
                     Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(accent.copy(alpha = 0.12f)),
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(EmColors.Background),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(emoji, fontSize = 28.sp)
+                    Icon(icon, contentDescription = null, tint = EmColors.TextMuted, modifier = Modifier.size(24.dp))
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
@@ -353,7 +306,7 @@ private fun LoginRoleCard(
                         Modifier
                             .size(22.dp)
                             .clip(CircleShape)
-                            .background(EmColors.Background),
+                            .border(1.5.dp, Color(0xFFC5CDD3), CircleShape),
                     )
                 }
             }

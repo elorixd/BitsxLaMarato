@@ -1,9 +1,21 @@
 package cat.bitsxlamarato.emday.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.Role
+import cat.bitsxlamarato.emday.ui.theme.EmAccentCard
+import cat.bitsxlamarato.emday.ui.theme.LocalSimpleMode
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,24 +89,24 @@ private val categoryLabels = linkedMapOf(
     "altres" to "Altres",
 )
 
-// Color taronja del titular.
+// Color taronja (cinta de l'EM): només com a accent suau.
 private val Orange = EmColors.Orange
-private val OrangeLight = EmColors.OrangeLight
 
-// Un color per categoria (gràfic circular, llegenda i llistes).
+// Paleta suau i harmònica per categoria (tints de verd blavós, taronja i gris):
+// menys tons saturats a la vegada = menys estímul visual.
 private val categoryColors = mapOf(
-    "fisioterapia" to Color(0xFF1E88E5),
-    "desplacaments" to Color(0xFFFB8C00),
-    "adaptacions" to Color(0xFF00897B),
-    "material" to Color(0xFF8E24AA),
-    "cures_informals" to Color(0xFFD81B60),
-    "altres" to Color(0xFF757575),
+    "fisioterapia" to Color(0xFF4F9A92),
+    "desplacaments" to Color(0xFFE3A57C),
+    "adaptacions" to Color(0xFF9CCAC4),
+    "material" to Color(0xFFBFB2A5),
+    "cures_informals" to Color(0xFFC98A63),
+    "altres" to Color(0xFFAAB4BA),
 )
 
 private fun colorFor(key: String): Color = categoryColors[key] ?: Color(0xFF9E9E9E)
 
-// Colors de l'etiqueta "qui l'ha afegit": pacient (blau) i equip clínic (verd blavós).
-private val AddedByPatient = EmColors.Patient
+// Colors de l'etiqueta "qui l'ha afegit": pacient (gris) i equip clínic (verd blavós).
+private val AddedByPatient = EmColors.TextMuted
 private val AddedByClinician = EmColors.Teal
 
 // Missatge quan el metge demana dades d'algú que no les comparteix (HTTP 403).
@@ -102,6 +114,9 @@ private const val NO_CONSENT_MSG =
     "Aquesta persona no ha donat consentiment per compartir les dades amb l'equip clínic."
 
 private val CardShape = EmShapes.Card
+
+// Xifra principal: taronja fosc (llegible i tranquil sobre el fons tenyit).
+private val AmountColor = Color(0xFF8A3A00)
 
 // Formata un import en euros amb separador de milers, p. ex. "1.234,50 €".
 private fun formatEur(value: Double): String =
@@ -154,6 +169,21 @@ fun CostScreen(
         loading = false
     }
 
+    val simple = LocalSimpleMode.current
+    if (simple) {
+        SimpleCostContent(
+            modifier = modifier,
+            patientId = patientId,
+            viewer = viewer,
+            summary = summary,
+            loading = loading,
+            error = error,
+            onRetry = { reloadKey++ },
+            onAdded = { reloadKey++ },
+        )
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -200,21 +230,11 @@ fun CostScreen(
     }
 }
 
-// Targeta taronja amb la xifra principal.
+// Targeta tranquil·la (tint taronja suau, text fosc) amb la xifra principal.
 @Composable
 private fun HeadlineCard(data: HiddenCost) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Orange, contentColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(OrangeLight, Orange)))
-                .padding(24.dp),
-        ) {
+    EmAccentCard(accent = Orange) {
+        Column(Modifier.fillMaxWidth()) {
             val aid = data.aid
             if (aid != null) {
                 Text("Has pagat", style = MaterialTheme.typography.titleMedium)
@@ -222,6 +242,7 @@ private fun HeadlineCard(data: HiddenCost) {
                     formatEur(aid.outOfPocketDuringWaitEur),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
+                    color = AmountColor,
                 )
                 Text(
                     if (aid.status == "resolt") "de la teva butxaca mentre esperaves l'ajut" else "de la teva butxaca mentre esperes l'ajut (i continua pujant)",
@@ -234,6 +255,7 @@ private fun HeadlineCard(data: HiddenCost) {
                     formatEur(data.totalEur),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
+                    color = AmountColor,
                 )
                 Text(
                     "Registra la data de sol·licitud de l'ajut per veure quant has pagat mentre esperaves.",
@@ -265,16 +287,21 @@ private fun WaitInfoCard(data: HiddenCost) {
             } else {
                 0f
             }
+            // Barra fina i de color suau (vermell apagat només si s'ha superat el termini).
             LinearProgressIndicator(
                 progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(8.dp),
-                color = if (aid.daysBeyondLegal > 0) Color(0xFFC62828) else Orange,
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
+                color = if (aid.daysBeyondLegal > 0) Color(0xFFB85C5C) else Color(0xFFD99A6C),
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                strokeCap = StrokeCap.Round,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
             )
 
             if (aid.daysBeyondLegal > 0) {
                 Text(
                     "Fa ${aid.daysBeyondLegal} dies que s'ha superat el termini legal.",
-                    color = MaterialTheme.colorScheme.error,
+                    color = Color(0xFF8E3B3B),
                 )
                 Text(
                     "Cost del retard més enllà del termini legal: ${formatEur(aid.costOfDelayBeyondLegalEur)}",
@@ -298,7 +325,7 @@ private fun DistributionCard(data: HiddenCost) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(slices) {
         progress.snapTo(0f)
-        progress.animateTo(1f, animationSpec = tween(durationMillis = 900))
+        progress.animateTo(1f, animationSpec = tween(durationMillis = 400, easing = LinearOutSlowInEasing))
     }
 
     Card(Modifier.fillMaxWidth(), shape = CardShape) {
@@ -311,11 +338,11 @@ private fun DistributionCard(data: HiddenCost) {
 
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(200.dp)) {
-                    val strokeWidth = 34.dp.toPx()
+                    val strokeWidth = 26.dp.toPx()
                     val diameter = size.minDimension - strokeWidth
                     val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
                     // Petit espai blanc entre trossos (si n'hi ha més d'un)
-                    val gap = if (slices.size > 1) 1.5f else 0f
+                    val gap = if (slices.size > 1) 2f else 0f
                     var start = -90f
                     slices.forEach { (key, value) ->
                         val sweep = (value / total * 360.0).toFloat() * progress.value
@@ -558,10 +585,17 @@ private fun AddExpenseCard(patientId: String, viewer: String, onAdded: () -> Uni
             categoryLabels.entries.chunked(2).forEach { rowItems ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     rowItems.forEach { (key, label) ->
+                        // Xips neutres: només el seleccionat porta el verd blavós.
                         FilterChip(
                             selected = category == key,
                             onClick = { category = key },
                             label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color.Transparent,
+                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                selectedContainerColor = EmColors.TealContainer,
+                                selectedLabelColor = EmColors.Teal,
+                            ),
                         )
                     }
                 }
@@ -632,5 +666,247 @@ private fun AddExpenseCard(patientId: String, viewer: String, onAdded: () -> Uni
 
             message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mode simple: només l'essencial, una columna, frases curtes, sense gràfics ni animacions
+// i botons grans (mínim 56 dp).
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun SimpleCostContent(
+    modifier: Modifier,
+    patientId: String,
+    viewer: String,
+    summary: HiddenCost?,
+    loading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    onAdded: () -> Unit,
+) {
+    val isClinician = viewer == "clinician"
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Text(
+            if (isClinician) "Despeses del pacient" else "Les meves despeses",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+
+        when {
+            loading && summary == null -> {
+                Text("Carregant...", style = MaterialTheme.typography.titleMedium)
+            }
+            error != null && summary == null -> {
+                Text(error, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
+                Button(
+                    onClick = onRetry,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                ) { Text("Tornar-ho a provar", style = MaterialTheme.typography.titleMedium) }
+            }
+            summary != null -> SimpleSummaryCard(summary, isClinician)
+        }
+
+        SimpleAddExpenseCard(patientId = patientId, viewer = viewer, onAdded = onAdded)
+    }
+}
+
+// Una sola targeta tranquil·la: quant has pagat i quants dies fa que esperes.
+@Composable
+private fun SimpleSummaryCard(data: HiddenCost, isClinician: Boolean) {
+    val aid = data.aid
+    EmAccentCard(accent = Orange) {
+        if (aid != null) {
+            Text(
+                if (isClinician) "Ha pagat" else "Has pagat",
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                formatEur(aid.outOfPocketDuringWaitEur),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = AmountColor,
+            )
+            Text(
+                if (aid.status == "resolt") "mentre esperava l'ajut." else "mentre espera l'ajut.",
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (aid.status == "resolt") {
+                    "Va esperar ${aid.waitingDays} dies (el termini legal és de ${aid.legalMaxDays})."
+                } else {
+                    "Fa ${aid.waitingDays} dies que esperes (el termini legal és de ${aid.legalMaxDays})."
+                },
+                style = MaterialTheme.typography.titleMedium,
+            )
+        } else {
+            Text(
+                if (isClinician) "Ha pagat en total" else "Has pagat en total",
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                formatEur(data.totalEur),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = AmountColor,
+            )
+        }
+    }
+}
+
+// Formulari simple: categories en una llista vertical de files grans, import gran i botó gran.
+@Composable
+private fun SimpleAddExpenseCard(patientId: String, viewer: String, onAdded: () -> Unit) {
+    val isClinician = viewer == "clinician"
+    var category by remember(patientId) { mutableStateOf("fisioterapia") }
+    var amountText by remember(patientId) { mutableStateOf("") }
+    var sending by remember(patientId) { mutableStateOf(false) }
+    var message by remember(patientId) { mutableStateOf<String?>(null) }
+    var ok by remember(patientId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val isHours = category == "cures_informals"
+
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = CardShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Afegir una despesa",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text("1. Tria el tipus:", style = MaterialTheme.typography.titleMedium)
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                categoryLabels.forEach { (key, label) ->
+                    val selected = category == key
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clip(EmShapes.Inner)
+                            .background(if (selected) EmColors.TealContainer else Color.Transparent)
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) EmColors.Teal else MaterialTheme.colorScheme.outline,
+                                shape = EmShapes.Inner,
+                            )
+                            .selectable(
+                                selected = selected,
+                                onClick = { category = key; message = null },
+                                role = Role.RadioButton,
+                            )
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(selectedColor = EmColors.Teal),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+
+            Text(
+                if (isHours) "2. Escriu quantes hores:" else "2. Escriu quant has pagat (€):",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it; message = null },
+                placeholder = { Text(if (isHours) "Hores" else "Euros", style = MaterialTheme.typography.headlineSmall) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.headlineSmall,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+            )
+
+            Button(
+                enabled = !sending,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                onClick = {
+                    val number = parseNumber(amountText)
+                    if (number == null || number <= 0) {
+                        ok = false
+                        message = "Escriu un número més gran que 0."
+                        return@Button
+                    }
+                    sending = true
+                    message = null
+                    scope.launch {
+                        val result = submitExpense(
+                            patientId = patientId,
+                            category = category,
+                            number = number,
+                            description = "",
+                            isClinician = isClinician,
+                        )
+                        ok = result.first
+                        message = if (result.first) "Fet! S'ha afegit ${result.second}." else result.second
+                        if (result.first) {
+                            amountText = ""
+                            onAdded()
+                        }
+                        sending = false
+                    }
+                },
+            ) {
+                Text(if (sending) "Desant..." else "Afegir", style = MaterialTheme.typography.titleLarge)
+            }
+
+            message?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (ok) EmColors.Teal else MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Desa una despesa al servidor. Retorna (true, import formatat) si ha anat bé,
+ * o (false, missatge d'error) si no (403 = sense consentiment).
+ */
+private suspend fun submitExpense(
+    patientId: String,
+    category: String,
+    number: Double,
+    description: String,
+    isClinician: Boolean,
+): Pair<Boolean, String> {
+    val isHours = category == "cures_informals"
+    val expense = ExpenseIn(
+        category = category,
+        amountEur = if (isHours) null else number,
+        hours = if (isHours) number else null,
+        description = description.trim(),
+        addedBy = if (isClinician) "clinician" else "patient",
+    )
+    return try {
+        val created = ApiClient.api.addExpense(patientId, expense)
+        true to formatEur(created.amountEur)
+    } catch (e: HttpException) {
+        false to if (e.code() == 403) NO_CONSENT_MSG else "No s'ha pogut desar la despesa (error ${e.code()})."
+    } catch (e: Exception) {
+        false to "No s'ha pogut desar la despesa: ${e.message}"
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import cat.bitsxlamarato.emday.data.ApiClient
+import cat.bitsxlamarato.emday.data.DisplayPrefs
 import cat.bitsxlamarato.emday.data.Session
 import cat.bitsxlamarato.emday.data.SessionStore
 import cat.bitsxlamarato.emday.ui.ClinicianPatientPicker
@@ -48,6 +50,9 @@ import cat.bitsxlamarato.emday.ui.TomorrowScreen
 import cat.bitsxlamarato.emday.ui.theme.EmTheme
 
 private data class Tab(val label: String, val icon: ImageVector)
+
+/** En mode simple, el pacient només veu l'essencial: registrar, demà i despeses. */
+private val simplePatientTabs = setOf("Registre", "Demà", "Cost ocult")
 
 /** Pestanyes de l'app del pacient. */
 private val patientTabs = listOf(
@@ -70,10 +75,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            EmTheme {
-                val context = LocalContext.current
-                // Sessió desada al mòbil: si no n'hi ha, primer la pantalla d'entrada
-                var session by remember { mutableStateOf(SessionStore.load(context)) }
+            val context = LocalContext.current
+            // Mode simple / detallat: preferència del pacient desada al mòbil
+            var simple by remember { mutableStateOf(DisplayPrefs.isSimple(context)) }
+            val setSimple = { value: Boolean ->
+                DisplayPrefs.setSimple(context, value)
+                simple = value
+            }
+            // Sessió desada al mòbil: si no n'hi ha, primer la pantalla d'entrada
+            var session by remember { mutableStateOf(SessionStore.load(context)) }
+            // El mode simple només és per al pacient (l'entrada i l'equip clínic, sempre detallats)
+            EmTheme(simple = simple && session?.role == Session.ROLE_PATIENT) {
                 val logout = {
                     SessionStore.clear(context)
                     session = null
@@ -88,7 +100,7 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         val id = s.patientId ?: ApiClient.patientId
                         ApiClient.patientId = id   // pantalles que encara fan servir el valor per defecte
-                        PatientApp(id, onLogout = logout)
+                        PatientApp(id, simple = simple, onSimpleChange = setSimple, onLogout = logout)
                     }
                 }
             }
@@ -110,10 +122,20 @@ private fun TabBar(tabs: List<Tab>, selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-/** Interfície del pacient: 5 pestanyes. */
+/** Interfície del pacient: 5 pestanyes (3 en mode simple). */
 @Composable
-private fun PatientApp(patientId: String, onLogout: () -> Unit) {
-    var selected by rememberSaveable { mutableIntStateOf(0) }
+private fun PatientApp(
+    patientId: String,
+    simple: Boolean,
+    onSimpleChange: (Boolean) -> Unit,
+    onLogout: () -> Unit,
+) {
+    val tabs = if (simple) patientTabs.filter { it.label in simplePatientTabs } else patientTabs
+    // Recordem la pestanya pel nom: en canviar de mode, si existeix, es queda on era
+    var selectedLabel by rememberSaveable { mutableStateOf(tabs.first().label) }
+    if (tabs.none { it.label == selectedLabel }) selectedLabel = tabs.first().label
+    val selected = tabs.indexOfFirst { it.label == selectedLabel }
+
     Scaffold(
         topBar = {
             SessionHeader(
@@ -121,16 +143,18 @@ private fun PatientApp(patientId: String, onLogout: () -> Unit) {
                 subtitle = "El meu dia amb EM",
                 actionText = "Tancar sessió",
                 onAction = onLogout,
+                simple = simple,
+                onSimpleChange = onSimpleChange,
             )
         },
-        bottomBar = { TabBar(patientTabs, selected) { selected = it } },
+        bottomBar = { TabBar(tabs, selected) { selectedLabel = tabs[it].label } },
     ) { padding ->
         val modifier = Modifier.padding(padding)
-        when (selected) {
-            0 -> LogScreen(modifier, patientId = patientId, onSaved = { selected = 1 })
-            1 -> TomorrowScreen(modifier, patientId = patientId)
-            2 -> DataScreen(modifier, patientId = patientId)
-            3 -> CostScreen(modifier, patientId = patientId)
+        when (selectedLabel) {
+            "Registre" -> LogScreen(modifier, patientId = patientId, onSaved = { selectedLabel = "Demà" })
+            "Demà" -> TomorrowScreen(modifier, patientId = patientId)
+            "Dades" -> DataScreen(modifier, patientId = patientId)
+            "Cost ocult" -> CostScreen(modifier, patientId = patientId)
             else -> ConsentScreen(modifier, patientId = patientId)
         }
     }
@@ -192,9 +216,19 @@ private fun ClinicianApp(name: String, onLogout: () -> Unit) {
     }
 }
 
-/** Capçalera sempre visible: qui és (o quin pacient es mira) i una acció (tancar sessió / canviar de pacient). */
+/**
+ * Capçalera sempre visible: qui és (o quin pacient es mira) i una acció (tancar sessió / canviar de pacient).
+ * Per al pacient ([onSimpleChange] no nul) inclou l'interruptor "Mode simple".
+ */
 @Composable
-private fun SessionHeader(title: String, subtitle: String, actionText: String, onAction: () -> Unit) {
+private fun SessionHeader(
+    title: String,
+    subtitle: String,
+    actionText: String,
+    onAction: () -> Unit,
+    simple: Boolean = false,
+    onSimpleChange: ((Boolean) -> Unit)? = null,
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -208,6 +242,12 @@ private fun SessionHeader(title: String, subtitle: String, actionText: String, o
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall)
+            }
+            if (onSimpleChange != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Switch(checked = simple, onCheckedChange = onSimpleChange)
+                    Text("Mode simple", style = MaterialTheme.typography.labelSmall)
+                }
             }
             TextButton(onClick = onAction) { Text(actionText) }
         }

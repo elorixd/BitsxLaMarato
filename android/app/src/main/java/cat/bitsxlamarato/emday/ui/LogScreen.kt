@@ -1,12 +1,8 @@
 package cat.bitsxlamarato.emday.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,20 +10,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,42 +55,45 @@ import cat.bitsxlamarato.emday.data.ApiClient
 import cat.bitsxlamarato.emday.data.DailyLogIn
 import cat.bitsxlamarato.emday.data.LogFeedback
 import cat.bitsxlamarato.emday.data.LogResponse
+import cat.bitsxlamarato.emday.ui.theme.EmAccentCard
 import cat.bitsxlamarato.emday.ui.theme.EmCard
 import cat.bitsxlamarato.emday.ui.theme.EmColors
-import cat.bitsxlamarato.emday.ui.theme.EmHeroCard
-import cat.bitsxlamarato.emday.ui.theme.EmPill
 import cat.bitsxlamarato.emday.ui.theme.EmScreenHeader
 import cat.bitsxlamarato.emday.ui.theme.EmShapes
+import cat.bitsxlamarato.emday.ui.theme.LocalSimpleMode
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-// Símptomes opcionals: (clau que espera el backend, emoji, text que veu l'usuari)
+// Símptomes opcionals: (clau que espera el backend, text que veu l'usuari)
 private val LOG_SYMPTOMS = listOf(
-    Triple("visio_borrosa", "👁️", "Visió borrosa"),
-    Triple("formigueig", "✋", "Formigueig"),
-    Triple("debilitat", "🦵", "Debilitat"),
-    Triple("equilibri", "⚖️", "Equilibri"),
-    Triple("dolor", "🤕", "Dolor"),
+    "visio_borrosa" to "Visió borrosa",
+    "formigueig" to "Formigueig",
+    "debilitat" to "Debilitat",
+    "equilibri" to "Equilibri",
+    "dolor" to "Dolor",
 )
 
-// "Què creus que t'ha afectat?": (clau del backend, emoji, text). No entren al model:
+// "Què creus que t'ha afectat?": (clau del backend, text). No entren al model:
 // serveixen per comparar el que nota la persona amb el que diuen les seves dades.
 private val LOG_PERCEIVED = listOf(
-    Triple("calor", "🌡️", "Calor"),
-    Triple("son", "😴", "Dormir poc"),
-    Triple("estres", "😣", "Estrès"),
-    Triple("activitat", "🏃", "Massa activitat"),
-    Triple("canvi_temps", "🌦️", "Canvi de temps"),
-    Triple("altres", "❓", "Altres"),
+    "calor" to "Calor",
+    "son" to "Dormir poc",
+    "estres" to "Estrès",
+    "activitat" to "Massa activitat",
+    "canvi_temps" to "Canvi de temps",
+    "altres" to "Altres",
 )
 
 /**
  * Pantalla de registre diari: l'usuari mou 4 sliders, marca símptomes i prem "Guardar".
  * [onSaved] es crida quan l'usuari vol anar a veure la predicció de demà.
+ * En mode simple ([LocalSimpleMode]) només es mostra l'essencial, en una columna i sense colors.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patientId, onSaved: () -> Unit) {
+    val simple = LocalSimpleMode.current
+
     // --- Estat del formulari (valors per defecte raonables) ---
     // Els Slider treballen amb Float, per això guardem Float i convertim en enviar.
     var fatigue by remember { mutableFloatStateOf(4f) }
@@ -113,6 +117,46 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
     val activityInt = activity.roundToInt()
     val sleep = roundHalf(sleepHours)
 
+    // Mateixa lògica de guardat per als dos modes. En mode simple no es mostren els xips
+    // opcionals, així que enviem llistes buides.
+    val save: () -> Unit = {
+        loading = true
+        error = null
+        scope.launch {
+            try {
+                val log = DailyLogIn(
+                    fatigue = fatigueInt,
+                    sleepHours = sleep,
+                    stress = stressInt,
+                    activity = activityInt,
+                    symptoms = if (simple) emptyList() else selectedSymptoms.toList(),
+                    newSymptomOver24h = newSymptomOver24h,
+                    perceivedTriggers = if (!simple && fatigueInt >= 5) perceived.toList() else emptyList(),
+                )
+                result = ApiClient.api.addLog(patientId, log)
+            } catch (e: Exception) {
+                error = "No s'ha pogut guardar. Comprova que el backend està en marxa a " +
+                    "10.0.2.2:8000 (${e.message ?: "error desconegut"})."
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    if (simple) {
+        SimpleLog(
+            modifier = modifier,
+            fatigue = fatigue, onFatigue = { fatigue = it }, fatigueInt = fatigueInt,
+            sleepHours = sleepHours, onSleep = { sleepHours = it }, sleep = sleep,
+            stress = stress, onStress = { stress = it }, stressInt = stressInt,
+            activity = activity, onActivity = { activity = it }, activityInt = activityInt,
+            newSymptom = newSymptomOver24h, onNewSymptom = { newSymptomOver24h = it },
+            loading = loading, result = result, error = error,
+            onSave = save, onSaved = onSaved,
+        )
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -125,9 +169,8 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
             subtitle = "Menys d'un minut. Mou els controls i prem Guardar.",
         )
 
-        // --- Sliders, un per targeta ---
+        // --- Sliders, un per targeta (valors en text fosc, slider en verd blavós) ---
         LogSliderCard(
-            emoji = "🔋",
             title = "Fatiga",
             hint = "0 = gens · 10 = extrema",
             value = fatigue,
@@ -137,10 +180,8 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
             valueText = "$fatigueInt",
             unit = "/10",
             valueLabel = levelWord(fatigueInt),
-            color = scaleColor(fatigueInt / 10f, badIsHigh = true),
         )
         LogSliderCard(
-            emoji = "😴",
             title = "Hores de son",
             hint = "Aquesta nit passada",
             value = sleepHours,
@@ -149,20 +190,9 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
             steps = 23,
             valueText = formatHours(sleep),
             unit = " h",
-            valueLabel = when {
-                sleep < 5.5 -> "Poc"
-                sleep < 7.0 -> "Just"
-                sleep <= 9.0 -> "Bé"
-                else -> "Molt"
-            },
-            color = when {
-                sleep < 5.5 -> EmColors.RiskHigh
-                sleep < 7.0 -> EmColors.RiskMid
-                else -> EmColors.RiskLow
-            },
+            valueLabel = sleepWord(sleep),
         )
         LogSliderCard(
-            emoji = "😣",
             title = "Estrès",
             hint = "0 = gens · 10 = molt",
             value = stress,
@@ -172,10 +202,8 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
             valueText = "$stressInt",
             unit = "/10",
             valueLabel = levelWord(stressInt),
-            color = scaleColor(stressInt / 10f, badIsHigh = true),
         )
         LogSliderCard(
-            emoji = "🚶",
             title = "Activitat",
             hint = "0 = repòs total · 10 = molt activa",
             value = activity,
@@ -185,85 +213,37 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
             valueText = "$activityInt",
             unit = "/10",
             valueLabel = levelWord(activityInt),
-            color = EmColors.Teal,
         )
 
         // --- Símptomes ---
-        EmCard(title = "🩺 Símptomes avui") {
+        EmCard(title = "Símptomes avui") {
             Text(
                 "Opcional. Toca els que hagis notat.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LOG_SYMPTOMS.forEach { (key, emoji, label) ->
-                    val isSelected = key in selectedSymptoms
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            // Afegim o traiem el símptoma del conjunt
-                            selectedSymptoms = if (isSelected) selectedSymptoms - key else selectedSymptoms + key
-                        },
-                        label = {
-                            Text(
-                                "$emoji  $label",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.padding(vertical = 10.dp),
-                            )
-                        },
-                        leadingIcon = if (isSelected) {
-                            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                        } else null,
-                        shape = EmShapes.Pill,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = EmColors.TealContainer,
-                            selectedLabelColor = EmColors.Teal,
-                            selectedLeadingIconColor = EmColors.Teal,
-                        ),
-                    )
-                }
-            }
+            ChipGroup(
+                options = LOG_SYMPTOMS,
+                selected = selectedSymptoms,
+                onToggle = { key ->
+                    selectedSymptoms = if (key in selectedSymptoms) selectedSymptoms - key else selectedSymptoms + key
+                },
+            )
         }
 
         // --- Què creus que t'ha afectat? (només té sentit si el dia ha estat dur) ---
         if (fatigueInt >= 5) {
-            EmCard(title = "🤔 Què creus que t'ha afectat avui?") {
+            EmCard(title = "Què creus que t'ha afectat avui?") {
                 Text(
                     "Opcional. Ho compararem amb el que diuen les teves dades.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    LOG_PERCEIVED.forEach { (key, emoji, label) ->
-                        val isSelected = key in perceived
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { perceived = if (isSelected) perceived - key else perceived + key },
-                            label = {
-                                Text(
-                                    "$emoji  $label",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.padding(vertical = 10.dp),
-                                )
-                            },
-                            leadingIcon = if (isSelected) {
-                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                            } else null,
-                            shape = EmShapes.Pill,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EmColors.OrangeContainer,
-                                selectedLabelColor = EmColors.Orange,
-                                selectedLeadingIconColor = EmColors.Orange,
-                            ),
-                        )
-                    }
-                }
+                ChipGroup(
+                    options = LOG_PERCEIVED,
+                    selected = perceived,
+                    onToggle = { key -> perceived = if (key in perceived) perceived - key else perceived + key },
+                )
             }
         }
 
@@ -271,65 +251,15 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
         NewSymptomCard(checked = newSymptomOver24h, onCheckedChange = { newSymptomOver24h = it })
 
         // --- Botó de guardar ---
-        Button(
-            onClick = {
-                loading = true
-                error = null
-                scope.launch {
-                    try {
-                        val log = DailyLogIn(
-                            fatigue = fatigueInt,
-                            sleepHours = sleep,
-                            stress = stressInt,
-                            activity = activityInt,
-                            symptoms = selectedSymptoms.toList(),
-                            newSymptomOver24h = newSymptomOver24h,
-                            perceivedTriggers = if (fatigueInt >= 5) perceived.toList() else emptyList(),
-                        )
-                        result = ApiClient.api.addLog(patientId, log)
-                    } catch (e: Exception) {
-                        error = "No s'ha pogut guardar. Comprova que el backend està en marxa a " +
-                            "10.0.2.2:8000 (${e.message ?: "error desconegut"})."
-                    } finally {
-                        loading = false
-                    }
-                }
-            },
-            enabled = !loading,
-            shape = EmShapes.Pill,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp),
-        ) {
-            if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(24.dp),
-                    strokeWidth = 2.5.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
-            } else {
-                Text(
-                    if (result == null) "💾  Guardar el meu dia" else "💾  Tornar a guardar",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
+        SaveButton(
+            text = if (result == null) "Guardar el meu dia" else "Tornar a guardar",
+            loading = loading,
+            onClick = save,
+            height = 60,
+        )
 
         // --- Missatge d'error (si n'hi ha) ---
-        error?.let {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = EmShapes.Card,
-                colors = CardDefaults.cardColors(containerColor = EmColors.RiskHigh.copy(alpha = 0.10f)),
-            ) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("⚠️", fontSize = 22.sp)
-                    Spacer(Modifier.width(12.dp))
-                    Text(it, color = EmColors.RiskHigh, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
+        error?.let { ErrorCard(it) }
 
         // --- Resultat correcte: ratxa + personalització del model ---
         AnimatedVisibility(visible = result?.feedback != null) {
@@ -343,10 +273,243 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
     }
 }
 
-/** Targeta amb emoji, títol, valor gran de color i un slider gruixut. */
+// ---------------------------------------------------------------------------
+// Mode simple: una sola columna, text fosc, objectius grans i cap animació.
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun SimpleLog(
+    modifier: Modifier,
+    fatigue: Float, onFatigue: (Float) -> Unit, fatigueInt: Int,
+    sleepHours: Float, onSleep: (Float) -> Unit, sleep: Double,
+    stress: Float, onStress: (Float) -> Unit, stressInt: Int,
+    activity: Float, onActivity: (Float) -> Unit, activityInt: Int,
+    newSymptom: Boolean, onNewSymptom: (Boolean) -> Unit,
+    loading: Boolean, result: LogResponse?, error: String?,
+    onSave: () -> Unit, onSaved: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        Text(
+            "Com estàs avui?",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        SimpleSlider(
+            label = "Fatiga (cansament)",
+            valueText = "$fatigueInt de 10 · ${levelWord(fatigueInt)}",
+            hint = "0 = gens · 10 = extrema",
+            value = fatigue, onValueChange = onFatigue, range = 0f..10f, steps = 9,
+        )
+        HorizontalDivider()
+        SimpleSlider(
+            label = "Hores de son",
+            valueText = "${formatHours(sleep)} hores",
+            hint = "Aquesta nit passada",
+            value = sleepHours, onValueChange = onSleep, range = 0f..12f, steps = 23,
+        )
+        HorizontalDivider()
+        SimpleSlider(
+            label = "Estrès",
+            valueText = "$stressInt de 10 · ${levelWord(stressInt)}",
+            hint = "0 = gens · 10 = molt",
+            value = stress, onValueChange = onStress, range = 0f..10f, steps = 9,
+        )
+        HorizontalDivider()
+        SimpleSlider(
+            label = "Activitat",
+            valueText = "$activityInt de 10 · ${levelWord(activityInt)}",
+            hint = "0 = repòs · 10 = molta activitat",
+            value = activity, onValueChange = onActivity, range = 0f..10f, steps = 9,
+        )
+        HorizontalDivider()
+
+        // Símptoma nou: tota la fila és un objectiu gran que activa/desactiva l'interruptor.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .toggleable(value = newSymptom, role = Role.Switch, onValueChange = onNewSymptom),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Tinc un símptoma nou que dura més de 24 hores",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = newSymptom, onCheckedChange = null)
+            }
+            Text(
+                if (newSymptom) {
+                    "Pot ser un brot. Truca al teu equip d'EM."
+                } else {
+                    "Només si és nou i no ha marxat en més d'un dia."
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (newSymptom) FontWeight.Bold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+
+        SaveButton(text = "Guardar", loading = loading, onClick = onSave, height = 64)
+
+        error?.let {
+            Text(
+                "No s'ha pogut guardar. Torna-ho a provar.",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        if (result != null) {
+            HorizontalDivider()
+            Text(
+                "Guardat. Gràcies!",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            result.feedback?.message?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            }
+            Button(
+                onClick = onSaved,
+                shape = EmShapes.Pill,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+            ) {
+                Text("Veure demà", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Slider del mode simple: etiqueta, valor gran amb paraula, una línia d'ajuda i un slider gran. */
+@Composable
+private fun SimpleSlider(
+    label: String,
+    valueText: String,
+    hint: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            valueText,
+            fontSize = 34.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            steps = steps,
+            colors = tealSliderColors(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp),
+        )
+        Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Components compartits / mode detallat (més tranquil: un sol color d'accent)
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun tealSliderColors() = SliderDefaults.colors(
+    thumbColor = EmColors.Teal,
+    activeTrackColor = EmColors.Teal,
+    inactiveTrackColor = EmColors.Teal.copy(alpha = 0.18f),
+    activeTickColor = Color.Transparent,
+    inactiveTickColor = Color.Transparent,
+)
+
+@Composable
+private fun SaveButton(text: String, loading: Boolean, onClick: () -> Unit, height: Int) {
+    Button(
+        onClick = onClick,
+        enabled = !loading,
+        shape = EmShapes.Pill,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height.dp),
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.5.dp,
+                color = MaterialTheme.colorScheme.onPrimary,
+            )
+        } else {
+            Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Xips amb un sol color de selecció (verd blavós suau). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipGroup(options: List<Pair<String, String>>, selected: Set<String>, onToggle: (String) -> Unit) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEach { (key, label) ->
+            val isSelected = key in selected
+            FilterChip(
+                selected = isSelected,
+                onClick = { onToggle(key) },
+                label = {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                },
+                leadingIcon = if (isSelected) {
+                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                } else null,
+                shape = EmShapes.Pill,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = EmColors.TealContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedLeadingIconColor = EmColors.Teal,
+                ),
+            )
+        }
+    }
+}
+
+/** Targeta amb títol, valor gran en text fosc i un slider gruixut (sense colors de semàfor). */
 @Composable
 private fun LogSliderCard(
-    emoji: String,
     title: String,
     hint: String,
     value: Float,
@@ -356,20 +519,9 @@ private fun LogSliderCard(
     valueText: String,
     unit: String,
     valueLabel: String,
-    color: Color,
 ) {
-    val animColor by animateColorAsState(color, label = "sliderColor")
     EmCard {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(animColor.copy(alpha = 0.12f), EmShapes.Inner),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(emoji, fontSize = 26.sp)
-            }
-            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -382,18 +534,22 @@ private fun LogSliderCard(
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         valueText,
-                        fontSize = 34.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
-                        color = animColor,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         unit,
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 6.dp, start = 2.dp),
+                        modifier = Modifier.padding(bottom = 5.dp, start = 2.dp),
                     )
                 }
-                EmPill(valueLabel, animColor)
+                Text(
+                    valueLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         Slider(
@@ -401,39 +557,39 @@ private fun LogSliderCard(
             onValueChange = onValueChange,
             valueRange = range,
             steps = steps,
-            colors = SliderDefaults.colors(
-                thumbColor = animColor,
-                activeTrackColor = animColor,
-                inactiveTrackColor = animColor.copy(alpha = 0.18f),
-                activeTickColor = Color.Transparent,
-                inactiveTickColor = Color.Transparent,
-            ),
+            colors = tealSliderColors(),
             modifier = Modifier.height(48.dp),
         )
     }
 }
 
-/** Avís clínic: símptoma nou que dura més de 24 h (possible brot). Tota la targeta és clicable. */
+/**
+ * Avís clínic: símptoma nou que dura més de 24 h (possible brot). Tota la targeta és clicable.
+ * Neutra mentre està desactivat; només es marca en vermell quan l'usuari l'activa.
+ */
 @Composable
 private fun NewSymptomCard(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val border by animateColorAsState(
-        if (checked) EmColors.RiskHigh else EmColors.Orange.copy(alpha = 0.35f),
-        label = "newSymptomBorder",
-    )
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
         shape = EmShapes.Card,
-        border = BorderStroke(if (checked) 2.dp else 1.dp, border),
+        border = if (checked) BorderStroke(2.dp, EmColors.RiskHigh) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(
-            containerColor = if (checked) EmColors.RiskHigh.copy(alpha = 0.08f) else EmColors.OrangeContainer,
+            containerColor = if (checked) EmColors.RiskHigh.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surface,
         ),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🚩", fontSize = 26.sp)
-                Spacer(Modifier.width(12.dp))
+                if (checked) {
+                    Icon(
+                        Icons.Filled.Warning,
+                        contentDescription = null,
+                        tint = EmColors.RiskHigh,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
                 Text(
                     "Tinc un símptoma nou que dura més de 24 hores",
                     style = MaterialTheme.typography.titleSmall,
@@ -443,7 +599,7 @@ private fun NewSymptomCard(checked: Boolean, onCheckedChange: (Boolean) -> Unit)
                 Spacer(Modifier.width(8.dp))
                 Switch(
                     checked = checked,
-                    onCheckedChange = onCheckedChange,
+                    onCheckedChange = null,
                     colors = SwitchDefaults.colors(
                         checkedTrackColor = EmColors.RiskHigh,
                         checkedThumbColor = Color.White,
@@ -457,8 +613,24 @@ private fun NewSymptomCard(checked: Boolean, onCheckedChange: (Boolean) -> Unit)
                     "Marca-ho només si és nou (no l'habitual) i no ha marxat en més d'un dia."
                 },
                 style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (checked) EmColors.RiskHigh else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun ErrorCard(message: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = EmShapes.Card,
+        colors = CardDefaults.cardColors(containerColor = EmColors.RiskHigh.copy(alpha = 0.08f)),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = EmColors.RiskHigh, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(message, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -466,71 +638,62 @@ private fun NewSymptomCard(checked: Boolean, onCheckedChange: (Boolean) -> Unit)
 /** "Ahir et vam dir…": la predicció d'ahir per a avui, comparada amb com t'has trobat. */
 @Composable
 private fun FeedbackCard(f: LogFeedback) {
-    val (emoji, color) = when (f.outcome) {
-        "encert_dolent", "encert_bo" -> "🎯" to EmColors.RiskLow
-        "fals_alarma" -> "🙂" to EmColors.RiskMid
-        else -> "📝" to EmColors.Orange   // no_previst: no ho vam veure venir
-    }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = EmShapes.Card,
-        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.10f)),
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-            Text(emoji, fontSize = 26.sp)
-            Spacer(Modifier.width(12.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    "Ahir et vam dir…",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = color,
-                )
-                Text(f.message, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
+    EmAccentCard(accent = EmColors.Teal) {
+        Text(
+            "Ahir et vam dir…",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(f.message, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
-/** Confirmació després de guardar: ratxa, progrés del model i botó per veure demà. */
+/** Confirmació després de guardar: ratxa, progrés del model i botó per veure demà (to tranquil). */
 @Composable
 private fun SavedCard(r: LogResponse, onSaved: () -> Unit) {
-    EmHeroCard(colors = listOf(EmColors.Teal, EmColors.TealLight)) {
-        Text("✅ Registre guardat", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
+    EmAccentCard(accent = EmColors.Teal) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmColors.Teal, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Registre guardat", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
         Text(
-            if (r.streakDays == 1) "🔥 1 dia seguit" else "🔥 ${r.streakDays} dies seguits",
-            fontSize = 30.sp,
+            if (r.streakDays == 1) "1 dia seguit" else "${r.streakDays} dies seguits",
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
-        Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("El model ja és un ${r.modelPersonalizationPct}% teu", style = MaterialTheme.typography.bodyMedium)
-            Text("${r.totalLogs} registres", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f))
+            Text(
+                "El model ja és un ${r.modelPersonalizationPct}% teu",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "${r.totalLogs} registres",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         LinearProgressIndicator(
             progress = { (r.modelPersonalizationPct / 100f).coerceIn(0f, 1f) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(8.dp),
-            color = EmColors.OrangeLight,
-            trackColor = Color.White.copy(alpha = 0.3f),
-            strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+                .height(6.dp),
+            color = EmColors.Teal,
+            trackColor = EmColors.Teal.copy(alpha = 0.15f),
+            strokeCap = StrokeCap.Round,
         )
         if (r.message.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(r.message, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f))
+            Text(r.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(4.dp))
         Button(
             onClick = onSaved,
             shape = EmShapes.Pill,
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = EmColors.Teal),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp),
         ) {
-            Text("🔮  Veure com serà demà", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("Veure com serà demà", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -544,11 +707,12 @@ private fun levelWord(v: Int): String = when {
     else -> "Molt alt"
 }
 
-/** Verd -> groc -> vermell segons [t] (0..1). */
-private fun scaleColor(t: Float, badIsHigh: Boolean): Color {
-    val x = if (badIsHigh) t else 1f - t
-    return if (x < 0.5f) lerp(EmColors.RiskLow, EmColors.RiskMid, x * 2f)
-    else lerp(EmColors.RiskMid, EmColors.RiskHigh, (x - 0.5f) * 2f)
+/** Paraula curta per a les hores de son. */
+private fun sleepWord(h: Double): String = when {
+    h < 5.5 -> "Poc"
+    h < 7.0 -> "Just"
+    h <= 9.0 -> "Bé"
+    else -> "Molt"
 }
 
 /** 7.0 -> "7", 6.5 -> "6,5" */

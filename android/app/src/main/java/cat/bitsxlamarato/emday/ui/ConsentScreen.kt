@@ -19,8 +19,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,15 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cat.bitsxlamarato.emday.data.ApiClient
 import cat.bitsxlamarato.emday.data.Consent
 import cat.bitsxlamarato.emday.ui.theme.EmCard
 import cat.bitsxlamarato.emday.ui.theme.EmColors
-import cat.bitsxlamarato.emday.ui.theme.EmHeroCard
-import cat.bitsxlamarato.emday.ui.theme.EmPill
+import cat.bitsxlamarato.emday.ui.theme.EmAccentCard
 import cat.bitsxlamarato.emday.ui.theme.EmShapes
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
@@ -143,8 +146,7 @@ fun ConsentScreen(
                     modifier = Modifier.padding(top = 4.dp, start = 4.dp),
                 )
                 ConsentToggleCard(
-                    emoji = "👤",
-                    accent = EmColors.Teal,
+                    icon = Icons.Filled.Person,
                     title = "Ús personal",
                     explanation = "Necessari per calcular les teves prediccions. No es pot desactivar.",
                     checked = true,
@@ -153,8 +155,7 @@ fun ConsentScreen(
                     onCheckedChange = {},
                 )
                 ConsentToggleCard(
-                    emoji = "🩺",
-                    accent = EmColors.Patient,
+                    icon = Icons.Filled.Share,
                     title = "Compartir amb el meu equip clínic",
                     explanation = "El teu equip clínic veurà a la seva app exactament el mateix que tu a la pestanya Dades, ni més ni menys.",
                     checked = current.shareWithClinician,
@@ -162,8 +163,7 @@ fun ConsentScreen(
                     onCheckedChange = { save(current.copy(shareWithClinician = it)) },
                 )
                 ConsentToggleCard(
-                    emoji = "🔬",
-                    accent = Color(0xFF6A4FB3),
+                    icon = Icons.Filled.Search,
                     title = "Recerca amb dades anonimitzades",
                     explanation = "Les teves dades, sense identificar-te, ajuden a investigar l'EM.",
                     checked = current.researchAnonymized,
@@ -171,8 +171,7 @@ fun ConsentScreen(
                     onCheckedChange = { save(current.copy(researchAnonymized = it)) },
                 )
                 ConsentToggleCard(
-                    emoji = "🌦️",
-                    accent = EmColors.Environment,
+                    icon = Icons.Filled.LocationOn,
                     title = "Ubicació per a dades meteorològiques",
                     explanation = "Només la ciutat, per obtenir la previsió del temps.",
                     checked = current.environmentalLocation,
@@ -188,32 +187,31 @@ fun ConsentScreen(
     }
 }
 
-// Capçalera amb degradat i un cadenat: transmet confiança.
+// Capçalera tranquil·la amb un cadenat: transmet confiança sense estridències.
 @Composable
 private fun ConsentHeroHeader(readOnly: Boolean, current: Consent?) {
-    EmHeroCard(colors = listOf(EmColors.Teal, EmColors.TealLight)) {
+    EmAccentCard(accent = EmColors.Teal) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(56.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.2f)),
+                    .background(EmColors.Teal.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                Icon(Icons.Filled.Lock, contentDescription = null, tint = EmColors.Teal, modifier = Modifier.size(20.dp))
             }
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     "Privacitat i consentiment",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     if (readOnly) "Què ha autoritzat aquesta persona" else "Les teves dades, les teves regles",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = EmColors.TextMuted,
                 )
             }
         }
@@ -223,16 +221,11 @@ private fun ConsentHeroHeader(readOnly: Boolean, current: Consent?) {
                 current.researchAnonymized,
                 current.environmentalLocation,
             ).count { it }
-            Spacer(Modifier.size(12.dp))
-            Surface(shape = EmShapes.Pill, color = Color.White.copy(alpha = 0.18f)) {
-                Text(
-                    "$active de 4 permisos actius",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                )
-            }
+            Text(
+                "$active de 4 permisos actius",
+                style = MaterialTheme.typography.labelMedium,
+                color = EmColors.TextMuted,
+            )
         }
     }
 }
@@ -243,15 +236,16 @@ private fun ConsentReadOnlyNote() {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = EmShapes.Inner,
-        color = EmColors.OrangeContainer,
+        color = EmColors.Surface,
+        border = BorderStroke(1.dp, Color(0xFFE1E6EA)),
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Info, contentDescription = null, tint = EmColors.Orange, modifier = Modifier.size(22.dp))
+            Icon(Icons.Filled.Info, contentDescription = null, tint = EmColors.TextMuted, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(12.dp))
             Text(
                 "Només el pacient pot canviar aquests permisos. Aquí veus què ha autoritzat.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -260,8 +254,7 @@ private fun ConsentReadOnlyNote() {
 // Una targeta amb icona, títol, explicació i interruptor.
 @Composable
 private fun ConsentToggleCard(
-    emoji: String,
-    accent: Color,
+    icon: ImageVector,
     title: String,
     explanation: String,
     checked: Boolean,
@@ -273,21 +266,21 @@ private fun ConsentToggleCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.12f)),
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(EmColors.Background),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(emoji, fontSize = 24.sp)
+                Icon(icon, contentDescription = null, tint = EmColors.TextMuted, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(explanation, style = MaterialTheme.typography.bodySmall, color = EmColors.TextMuted)
                 when {
-                    required -> EmPill("Sempre actiu", EmColors.Teal)
-                    checked -> EmPill("Autoritzat", EmColors.RiskLow)
-                    else -> EmPill("No autoritzat", EmColors.TextMuted)
+                    required -> ConsentStatus("Sempre actiu", EmColors.TextMuted)
+                    checked -> ConsentStatus("Autoritzat", EmColors.Teal)
+                    else -> ConsentStatus("No autoritzat", EmColors.TextMuted)
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -325,13 +318,19 @@ private fun ConsentPrivacyByDesignCard() {
     }
 }
 
+// Estat discret del permís (text petit, sense fons de color).
+@Composable
+private fun ConsentStatus(text: String, color: Color) {
+    Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, color = color)
+}
+
 @Composable
 private fun ConsentBullet(text: String) {
     Row(verticalAlignment = Alignment.Top) {
         Icon(
             Icons.Filled.CheckCircle,
             contentDescription = null,
-            tint = EmColors.TealLight,
+            tint = EmColors.TextMuted.copy(alpha = 0.7f),
             modifier = Modifier.padding(top = 2.dp).size(16.dp),
         )
         Spacer(Modifier.width(10.dp))

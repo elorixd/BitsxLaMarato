@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,9 +64,10 @@ import cat.bitsxlamarato.emday.data.Reason
 import cat.bitsxlamarato.emday.data.Trigger
 import cat.bitsxlamarato.emday.data.TriggersResponse
 import cat.bitsxlamarato.emday.data.WeatherDay
+import cat.bitsxlamarato.emday.ui.theme.EmAccentCard
 import cat.bitsxlamarato.emday.ui.theme.EmCard
 import cat.bitsxlamarato.emday.ui.theme.EmColors
-import cat.bitsxlamarato.emday.ui.theme.EmHeroCard
+import cat.bitsxlamarato.emday.ui.theme.LocalSimpleMode
 import cat.bitsxlamarato.emday.ui.theme.EmPill
 import cat.bitsxlamarato.emday.ui.theme.EmScreenHeader
 import cat.bitsxlamarato.emday.ui.theme.EmShapes
@@ -103,6 +105,7 @@ fun TomorrowScreen(
     viewer: String = "patient",
 ) {
     val isClinician = viewer == "clinician"
+    val simple = LocalSimpleMode.current
     // L'estat és de cada pacient: si canvia el pacient (app del metge), es reinicia
     var state by remember(patientId, viewer) { mutableStateOf<TomorrowState>(TomorrowState.Loading) }
     // Cada cop que aquest número canvia, el LaunchedEffect torna a carregar (botó "Torna-ho a provar")
@@ -169,7 +172,10 @@ fun TomorrowScreen(
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodyLarge,
                         )
-                        Button(onClick = { reloadKey++ }) {
+                        Button(
+                            onClick = { reloadKey++ },
+                            modifier = if (simple) Modifier.fillMaxWidth().heightIn(min = 56.dp) else Modifier,
+                        ) {
                             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Torna-ho a provar")
@@ -179,7 +185,9 @@ fun TomorrowScreen(
             }
         }
 
-        is TomorrowState.Loaded -> {
+        is TomorrowState.Loaded -> if (simple) {
+            SimpleTomorrow(s.prediction, isClinician, modifier)
+        } else {
             Column(
                 modifier = modifier
                     .fillMaxWidth()
@@ -229,32 +237,122 @@ fun TomorrowScreen(
 }
 
 // ---------------------------------------------------------------------------
+// Mode simple: només l'essencial, una columna, frases curtes i molt contrast
+// ---------------------------------------------------------------------------
+
+/** Frase senzilla segons el nivell de risc. */
+private fun tmSimpleSentence(level: String?): String = when (level) {
+    "alt" -> "Demà pot ser un dia difícil. Reserva energia i descansa."
+    "moderat" -> "Demà pot ser un dia cansat. Fes pauses."
+    else -> "Demà probablement et trobaràs bé."
+}
+
+@Composable
+private fun SimpleTomorrow(p: PredictionResponse, isClinician: Boolean, modifier: Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        EmScreenHeader(title = "Demà", subtitle = tmLongDate(p.date))
+        if (isClinician) {
+            EmPill("Vista de l'equip clínic · només lectura", EmColors.Teal)
+        }
+
+        val prediction = p.prediction
+        if (p.clinicalAlert != null) {
+            // Alerta clínica: substitueix la predicció
+            EmAccentCard(EmColors.RiskHigh) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.Warning,
+                        contentDescription = null,
+                        tint = EmColors.RiskHigh,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text("Atenció", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    p.clinicalAlert.message,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Parla'n amb el teu equip d'EM.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        } else if (prediction != null) {
+            val color = riskColor(prediction.riskLevel)
+            EmAccentCard(color) {
+                Text(
+                    riskLabel(prediction.riskLevel),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "${tmPct(prediction.probability)} %",
+                    style = MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(tmSimpleSentence(prediction.riskLevel), style = MaterialTheme.typography.titleLarge)
+            }
+
+            prediction.reasons.firstOrNull()?.text?.takeIf { it.isNotBlank() }?.let {
+                SimpleBlock("El motiu principal", it)
+            }
+            prediction.tips?.firstOrNull { it.isNotBlank() }?.let {
+                SimpleBlock("Un consell", it)
+            }
+            if (p.pseudobrot?.riskLevel == "alt") {
+                Text(
+                    "Atenció a la calor: els símptomes poden empitjorar una estona.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        p.disclaimer?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SimpleBlock(title: String, text: String) {
+    EmCard {
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Alerta clínica (p. ex. símptoma nou > 24 h): substitueix tota la predicció
 // ---------------------------------------------------------------------------
 
 @Composable
 private fun AlertHero(alert: ClinicalAlert) {
-    EmHeroCard(colors = listOf(Color(0xFFE53935), Color(0xFF8E0000))) {
+    EmAccentCard(EmColors.RiskHigh) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Warning, contentDescription = null, tint = Color.White)
-            }
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = EmColors.RiskHigh)
             Spacer(Modifier.width(12.dp))
             Text("Atenció", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
-        Spacer(Modifier.height(12.dp))
         Text(alert.message, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(12.dp))
-        Surface(shape = EmShapes.Inner, color = Color.White.copy(alpha = 0.16f), contentColor = Color.White) {
-            Text(
-                "Avui no mostrem la previsió de fatiga: el més important és que en parlis amb el teu equip d'EM.",
-                modifier = Modifier.padding(12.dp),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
+        Text(
+            "Avui no mostrem la previsió de fatiga: el més important és que en parlis amb el teu equip d'EM.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -278,37 +376,28 @@ private fun PredictionContent(response: PredictionResponse) {
     response.pseudobrot?.let { PseudobrotCard(it) }
 }
 
-/** Colors del degradat de la targeta principal segons el risc (prou foscos per al text blanc). */
-private fun tmHeroColors(level: String?): List<Color> = when (level) {
-    "alt" -> listOf(Color(0xFFEF5350), Color(0xFFB71C1C))
-    "moderat" -> listOf(Color(0xFFFFA726), Color(0xFFE65100))
-    else -> listOf(Color(0xFF43A047), Color(0xFF00695C))
-}
-
+/** Targeta principal tranquil·la: fons tenyit suau amb el color del risc i text fosc. */
 @Composable
 private fun RiskHero(prediction: Prediction) {
     val low = prediction.interval?.low
     val high = prediction.interval?.high
-    EmHeroCard(colors = tmHeroColors(prediction.riskLevel)) {
+    val color = riskColor(prediction.riskLevel)
+    EmAccentCard(color) {
         Text(
-            "RISC DE FATIGA DEMÀ",
+            "Risc de fatiga demà",
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = Color.White.copy(alpha = 0.85f),
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            RiskGauge(prediction.probability, low, high)
+            RiskGauge(prediction.probability, low, high, color)
             Spacer(Modifier.width(20.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = EmShapes.Pill, color = Color.White, contentColor = riskColor(prediction.riskLevel)) {
-                    Text(
-                        riskLabel(prediction.riskLevel),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    riskLabel(prediction.riskLevel),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
                 if (low != null && high != null) {
                     Text(
                         "Probablement entre ${tmPct(low)}% i ${tmPct(high)}%",
@@ -319,39 +408,33 @@ private fun RiskHero(prediction: Prediction) {
                     Text(
                         "Confiança: $it",
                         style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
         prediction.confidence?.message?.takeIf { it.isNotBlank() }?.let {
-            Spacer(Modifier.height(8.dp))
-            Surface(shape = EmShapes.Inner, color = Color.White.copy(alpha = 0.16f), contentColor = Color.White) {
-                Text(it, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
-            }
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(8.dp))
         Text(
             "Personalitzat amb ${prediction.personalizationDays} dies de registres",
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.85f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
-/** Indicador circular animat (arc de 270°) amb la probabilitat al mig i la franja de l'interval. */
+/** Indicador circular (arc de 270°), fi i amb el color del risc sobre una pista clara. */
 @Composable
-private fun RiskGauge(probability: Double, low: Double?, high: Double?) {
+private fun RiskGauge(probability: Double, low: Double?, high: Double?, color: Color) {
     val target = probability.toFloat().coerceIn(0f, 1f)
-    val anim = remember { Animatable(0f) }
+    val anim = remember { Animatable(target) }
     LaunchedEffect(target) {
-        anim.snapTo(0f)
-        anim.animateTo(target, tween(durationMillis = 1100, easing = FastOutSlowInEasing))
+        anim.animateTo(target, tween(durationMillis = 400, easing = FastOutSlowInEasing))
     }
-    Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val stroke = 14.dp.toPx()
+            val stroke = 8.dp.toPx()
             val inset = stroke / 2 + 2.dp.toPx()
             val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
             val topLeft = Offset(inset, inset)
@@ -359,7 +442,7 @@ private fun RiskGauge(probability: Double, low: Double?, high: Double?) {
             val sweep = 270f
             // Pista
             drawArc(
-                color = Color.White.copy(alpha = 0.22f), startAngle = start, sweepAngle = sweep,
+                color = color.copy(alpha = 0.12f), startAngle = start, sweepAngle = sweep,
                 useCenter = false, topLeft = topLeft, size = arcSize,
                 style = Stroke(stroke, cap = StrokeCap.Round),
             )
@@ -368,7 +451,7 @@ private fun RiskGauge(probability: Double, low: Double?, high: Double?) {
                 val l = low.toFloat().coerceIn(0f, 1f)
                 val h = high.toFloat().coerceIn(0f, 1f)
                 drawArc(
-                    color = Color.White.copy(alpha = 0.38f), startAngle = start + sweep * l,
+                    color = color.copy(alpha = 0.25f), startAngle = start + sweep * l,
                     sweepAngle = sweep * (h - l), useCenter = false, topLeft = topLeft, size = arcSize,
                     style = Stroke(stroke, cap = StrokeCap.Butt),
                 )
@@ -376,7 +459,7 @@ private fun RiskGauge(probability: Double, low: Double?, high: Double?) {
             // Valor
             if (anim.value > 0f) {
                 drawArc(
-                    color = Color.White, startAngle = start, sweepAngle = sweep * anim.value,
+                    color = color, startAngle = start, sweepAngle = sweep * anim.value,
                     useCenter = false, topLeft = topLeft, size = arcSize,
                     style = Stroke(stroke, cap = StrokeCap.Round),
                 )
@@ -385,10 +468,14 @@ private fun RiskGauge(probability: Double, low: Double?, high: Double?) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 "${(anim.value * 100).roundToInt()}%",
-                style = MaterialTheme.typography.displaySmall,
+                style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
-            Text("probabilitat", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+            Text(
+                "probabilitat",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -401,19 +488,18 @@ private fun RiskGauge(probability: Double, low: Double?, high: Double?) {
 private fun WeatherCard(w: WeatherDay) {
     EmCard(title = "El temps de demà") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            WeatherStat("🌡️", "${w.tmax.roundToInt()}° / ${w.tmin.roundToInt()}°", "màx / mín")
-            WeatherStat("💧", "${w.humidity.roundToInt()}%", "humitat")
-            WeatherStat("☀️", "${tmOne(w.daylightH)} h", "de llum")
-            WeatherStat("🧭", "${w.pressure.roundToInt()}", "hPa")
+            WeatherStat("${w.tmax.roundToInt()}° / ${w.tmin.roundToInt()}°", "màx / mín")
+            WeatherStat("${w.humidity.roundToInt()}%", "humitat")
+            WeatherStat("${tmOne(w.daylightH)} h", "de llum")
+            WeatherStat("${w.pressure.roundToInt()}", "hPa")
         }
     }
 }
 
 @Composable
-private fun WeatherStat(emoji: String, value: String, label: String) {
+private fun WeatherStat(value: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(emoji, style = MaterialTheme.typography.titleLarge)
-        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -433,7 +519,7 @@ private fun ReasonsCard(prediction: Prediction) {
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            prediction.reasons.forEach { EffectRow(it.text, abs(it.effect) / maxEffect, EmColors.Orange, "▲") }
+            prediction.reasons.forEach { EffectRow(it.text, abs(it.effect) / maxEffect, EmColors.TextMuted) }
         }
         if (prediction.protective.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
@@ -442,27 +528,23 @@ private fun ReasonsCard(prediction: Prediction) {
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            prediction.protective.forEach { EffectRow(it.text, abs(it.effect) / maxEffect, TmProtective, "▼") }
+            prediction.protective.forEach { EffectRow(it.text, abs(it.effect) / maxEffect, TmProtective.copy(alpha = 0.6f)) }
         }
     }
 }
 
 @Composable
-private fun EffectRow(text: String, fraction: Double, color: Color, arrow: String) {
+private fun EffectRow(text: String, fraction: Double, color: Color) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(arrow, color = color, style = MaterialTheme.typography.labelMedium)
-            Spacer(Modifier.width(8.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-        }
+        Text(text, style = MaterialTheme.typography.bodyMedium)
         Box(
-            Modifier.fillMaxWidth().height(8.dp).clip(EmShapes.Pill).background(color.copy(alpha = 0.12f))
+            Modifier.fillMaxWidth().height(4.dp).clip(EmShapes.Pill).background(color.copy(alpha = 0.12f))
         ) {
             Box(
                 Modifier.fillMaxHeight()
                     .fillMaxWidth(fraction.toFloat().coerceIn(0.04f, 1f))
                     .clip(EmShapes.Pill)
-                    .background(color)
+                    .background(color.copy(alpha = 0.55f))
             )
         }
     }
@@ -474,24 +556,14 @@ private fun EffectRow(text: String, fraction: Double, color: Color, arrow: Strin
 
 @Composable
 private fun TipsCard(tips: List<String>) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = EmShapes.Card,
-        colors = CardDefaults.cardColors(containerColor = EmColors.TealContainer, contentColor = Color(0xFF00201C)),
-    ) {
-        Row(Modifier.padding(16.dp)) {
-            Text("💡", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.width(12.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    if (tips.size == 1) "Consell per a avui" else "Consells per a avui",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = EmColors.Teal,
-                )
-                tips.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            }
-        }
+    EmAccentCard(EmColors.Teal) {
+        Text(
+            if (tips.size == 1) "Consell per a avui" else "Consells per a avui",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = EmColors.Teal,
+        )
+        tips.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -507,12 +579,16 @@ private fun WhatIfCard(items: List<WhatIfScenario>, base: Double) {
             val prob = w.probability ?: return@forEach
             val delta = w.delta ?: (prob - base)
             val pts = (delta * 100).roundToInt()
-            val color = when {
+            val deltaColor = when {
                 pts <= -1 -> TmProtective
                 pts >= 1 -> EmColors.RiskHigh
                 else -> EmColors.TextMuted
             }
-            Surface(shape = EmShapes.Inner, color = color.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                shape = EmShapes.Inner,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         w.text ?: "",
@@ -523,18 +599,18 @@ private fun WhatIfCard(items: List<WhatIfScenario>, base: Double) {
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
                             "${tmPct(prob)}%",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = color,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             when {
-                                pts > 0 -> "▲ +$pts punts"
-                                pts < 0 -> "▼ $pts punts"
+                                pts > 0 -> "+$pts punts"
+                                pts < 0 -> "$pts punts"
                                 else -> "sense canvi"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = color,
+                            fontWeight = FontWeight.SemiBold,
+                            color = deltaColor,
                         )
                     }
                 }
@@ -552,40 +628,32 @@ private fun PseudobrotCard(pb: Pseudobrot) {
     if (pb.message.isNullOrBlank() && pb.probability == null) return
     var expanded by remember { mutableStateOf(false) }
     val color = riskColor(pb.riskLevel)
-    Card(
-        modifier = Modifier.fillMaxWidth().animateContentSize(),
-        shape = EmShapes.Card,
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
-                ) { Text("🔥") }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Pseudobrot (Uhthoff)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    pb.message?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+    EmCard(modifier = Modifier.animateContentSize(tween(200))) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Pseudobrot (Uhthoff)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                pb.message?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                pb.probability?.let { EmPill("${tmPct(it)}%", color) }
             }
-            pb.reasons?.filter { it.text.isNotBlank() }?.forEach {
-                Text("• ${it.text}", style = MaterialTheme.typography.bodyMedium)
+            pb.probability?.let {
+                Spacer(Modifier.width(8.dp))
+                EmPill("${tmPct(it)}%", color)
             }
-            if (!pb.info.isNullOrBlank()) {
-                Text(
-                    if (expanded) "Amaga l'explicació" else "Què és un pseudobrot?",
-                    modifier = Modifier.clickable { expanded = !expanded },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = EmColors.Teal,
-                )
-                if (expanded) {
-                    Text(pb.info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        }
+        pb.reasons?.filter { it.text.isNotBlank() }?.forEach {
+            Text("• ${it.text}", style = MaterialTheme.typography.bodyMedium)
+        }
+        if (!pb.info.isNullOrBlank()) {
+            Text(
+                if (expanded) "Amaga l'explicació" else "Què és un pseudobrot?",
+                modifier = Modifier.clickable { expanded = !expanded }.padding(vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (expanded) {
+                Text(pb.info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -635,7 +703,7 @@ private fun TriggerRow(t: Trigger, maxPct: Int) {
         if (risk != null) {
             // Barra: part fosca = risc habitual, part taronja = risc amb el desencadenant
             val (from, to) = risk
-            Box(Modifier.fillMaxWidth().height(8.dp).clip(EmShapes.Pill).background(EmColors.OrangeContainer)) {
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(EmShapes.Pill).background(EmColors.OrangeContainer)) {
                 Box(
                     Modifier.fillMaxHeight().fillMaxWidth((to.toFloat() / maxPct).coerceIn(0.03f, 1f))
                         .clip(EmShapes.Pill).background(EmColors.OrangeLight)

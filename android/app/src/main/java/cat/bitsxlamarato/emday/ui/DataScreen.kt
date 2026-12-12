@@ -1,5 +1,6 @@
 package cat.bitsxlamarato.emday.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -89,7 +90,9 @@ private val PatientBlue = EmColors.Patient
 private val EnvOrange = EmColors.Environment
 private val GridGray = Color(0xFFE8ECEF)
 private val AxisText = EmColors.TextMuted
-private val SelectedBg = Color(0x14257DE0)
+private val SelectedBg = Color(0x0F257DE0)
+private val NeutralTile = EmColors.Background          // fons neutre de tessel·les i blocs interns
+private val HairLine = Color(0xFFE1E6EA)               // vores fines
 
 private const val ROLE_CLINICIAN = "clinician"
 
@@ -152,24 +155,24 @@ fun ClinicianPatientPicker(modifier: Modifier = Modifier, onOpen: (String) -> Un
     }
 }
 
-/** Nota suau (teal) amb icona. */
+/** Nota discreta (blanca, vora fina) amb una icona petita. */
 @Composable
 private fun TransparencyNote(text: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = EmShapes.Card,
-        color = EmColors.TealContainer,
-        contentColor = Color(0xFF00201C),
+        color = EmColors.Surface,
+        border = BorderStroke(1.dp, HairLine),
     ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(36.dp).background(EmColors.Teal.copy(alpha = 0.15f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Info, contentDescription = null, tint = EmColors.Teal, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+            Icon(
+                Icons.Filled.Info,
+                contentDescription = null,
+                tint = EmColors.TextMuted,
+                modifier = Modifier.padding(top = 2.dp).size(18.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = AxisText)
         }
     }
 }
@@ -200,16 +203,17 @@ private fun AlertBanner(text: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = EmShapes.Inner,
-        color = EmColors.RiskHigh.copy(alpha = 0.09f),
+        color = EmColors.RiskHigh.copy(alpha = 0.05f),
+        border = BorderStroke(1.dp, EmColors.RiskHigh.copy(alpha = 0.25f)),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Warning, contentDescription = null, tint = EmColors.RiskHigh, modifier = Modifier.size(20.dp))
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = EmColors.RiskHigh, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
             Text(
                 text,
-                color = EmColors.RiskHigh,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
         }
     }
@@ -288,7 +292,7 @@ private fun PatientDataView(patientId: String, viewer: String) {
                 if (t.environmentShared) {
                     TemperatureChart(t.days, selected) { selected = it }
                 } else {
-                    Surface(shape = EmShapes.Inner, color = EnvOrange.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = EmShapes.Inner, color = NeutralTile, modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "La persona no ha donat consentiment d'ubicació: no es mostren dades de l'entorn.",
                             style = MaterialTheme.typography.bodySmall,
@@ -313,23 +317,37 @@ private fun PatientDataView(patientId: String, viewer: String) {
     }
 }
 
-/** Una xifra gran amb la seva etiqueta (tessel·la KPI). */
+/**
+ * Una xifra amb la seva etiqueta (tessel·la KPI). Fons neutre i xifra fosca;
+ * [color] només es fa servir per a un punt petit que indica l'origen (pacient / entorn).
+ */
 @Composable
 private fun KpiTile(value: String, label: String, color: Color, modifier: Modifier = Modifier, unit: String? = null) {
-    Surface(modifier = modifier.fillMaxHeight(), shape = EmShapes.Inner, color = color.copy(alpha = 0.08f)) {
+    Surface(modifier = modifier.fillMaxHeight(), shape = EmShapes.Inner, color = NeutralTile) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = color)
+                Text(
+                    value,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 if (unit != null) {
                     Text(
                         " $unit",
                         style = MaterialTheme.typography.labelSmall,
-                        color = color,
-                        modifier = Modifier.padding(bottom = 3.dp),
+                        color = AxisText,
+                        modifier = Modifier.padding(bottom = 2.dp),
                     )
                 }
             }
-            Text(label, style = MaterialTheme.typography.labelSmall, color = AxisText)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (color == PatientBlue || color == EnvOrange) {
+                    Box(Modifier.size(6.dp).background(color, CircleShape))
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(label, style = MaterialTheme.typography.labelSmall, color = AxisText)
+            }
         }
     }
 }
@@ -363,7 +381,11 @@ private fun SummaryCard(t: TimelineResponse) {
                 color = AxisText,
                 modifier = Modifier.weight(1f),
             )
-            EmPill("${s.adherencePct.roundToInt()} % adherència", EmColors.Teal)
+            Text(
+                "${s.adherencePct.roundToInt()} % adherència",
+                style = MaterialTheme.typography.labelMedium,
+                color = AxisText,
+            )
         }
         val kpis = buildList {
             add(Kpi("${s.nLogs}", "dies registrats", EmColors.Teal, "/ ${s.nDays}"))
@@ -401,16 +423,18 @@ private fun OriginLegend() {
 @Composable
 private fun LegendItem(color: Color, title: String, text: String) {
     Row(verticalAlignment = Alignment.Top) {
-        EmPill(title, color)
+        Box(Modifier.padding(top = 5.dp).size(8.dp).background(color, CircleShape))
         Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = AxisText, modifier = Modifier.padding(top = 3.dp))
+        Text(title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = AxisText)
     }
 }
 
 @Composable
 private fun ChartTitle(title: String, origin: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-        Box(Modifier.size(10.dp).background(color, CircleShape))
+        Box(Modifier.size(8.dp).background(color, CircleShape))
         Spacer(Modifier.width(8.dp))
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         if (origin.isNotEmpty()) {
@@ -438,7 +462,7 @@ private val GridDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
 private fun FatigueChart(days: List<TimelineDay>, threshold: Int, selected: Int?, onSelect: (Int) -> Unit) {
     val measurer = rememberTextMeasurer()
     val labelStyle = TextStyle(color = AxisText, fontSize = 10.sp)
-    val thresholdStyle = TextStyle(color = EmColors.RiskHigh, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+    val thresholdStyle = TextStyle(color = EmColors.RiskHigh.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
     val n = days.size
     if (n == 0) return
 
@@ -455,7 +479,7 @@ private fun FatigueChart(days: List<TimelineDay>, threshold: Int, selected: Int?
         val bottom = size.height - 2.dp.toPx()
         val plotH = bottom - top
         val slot = (size.width - gutter) / n
-        val barW = (slot * 0.68f).coerceAtMost(14.dp.toPx())
+        val barW = (slot * 0.55f).coerceAtMost(9.dp.toPx())
         fun y(v: Float) = bottom - v / 10f * plotH
 
         // Graella recessiva + etiquetes de l'eix
@@ -478,13 +502,13 @@ private fun FatigueChart(days: List<TimelineDay>, threshold: Int, selected: Int?
 
         // Barres (els dies sense registre queden buits: no s'inventa cap dada).
         // Fatiga alta en blau intens; la resta, més suau.
-        val r = (barW / 2).coerceAtMost(5.dp.toPx())
+        val r = (barW / 2).coerceAtMost(3.dp.toPx())
         days.forEachIndexed { i, d ->
             val f = d.pacient?.fatigue ?: return@forEachIndexed
             val x = gutter + i * slot + (slot - barW) / 2
             val h = (f / 10f * plotH).coerceAtLeast(2.dp.toPx())
             val strong = f >= threshold || i == selected
-            val c = if (strong) PatientBlue else PatientBlue.copy(alpha = 0.45f)
+            val c = if (strong) PatientBlue.copy(alpha = 0.85f) else PatientBlue.copy(alpha = 0.35f)
             drawRoundRect(c, Offset(x, bottom - h), Size(barW, h), CornerRadius(r, r))
             if (h > r) drawRect(c, Offset(x, bottom - r), Size(barW, r)) // base recta
         }
@@ -492,7 +516,7 @@ private fun FatigueChart(days: List<TimelineDay>, threshold: Int, selected: Int?
         // Llindar de fatiga alta (discontinu)
         val yt = y(threshold.toFloat())
         drawLine(
-            EmColors.RiskHigh.copy(alpha = 0.8f), Offset(gutter, yt), Offset(size.width, yt), 1.5.dp.toPx(),
+            EmColors.RiskHigh.copy(alpha = 0.55f), Offset(gutter, yt), Offset(size.width, yt), 1.dp.toPx(),
             cap = StrokeCap.Round,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f)),
         )
@@ -583,19 +607,19 @@ private fun TemperatureChart(days: List<TimelineDay>, selected: Int?, onSelect: 
         closeArea()
         drawPath(
             area,
-            Brush.verticalGradient(listOf(EnvOrange.copy(alpha = 0.22f), EnvOrange.copy(alpha = 0.02f)), startY = top, endY = bottom),
+            Brush.verticalGradient(listOf(EnvOrange.copy(alpha = 0.10f), EnvOrange.copy(alpha = 0.0f)), startY = top, endY = bottom),
         )
         drawPath(
             path, EnvOrange,
-            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
 
         // Marcador del dia seleccionat (amb anella blanca)
         selected?.let { i ->
             days.getOrNull(i)?.entorn?.tmax?.let { t ->
                 val c = Offset(x(i), y(t.toFloat()))
-                drawCircle(Color.White, 7.dp.toPx(), c)
-                drawCircle(EnvOrange, 4.5.dp.toPx(), c)
+                drawCircle(Color.White, 5.5.dp.toPx(), c)
+                drawCircle(EnvOrange, 3.5.dp.toPx(), c)
             }
         }
     }
@@ -631,12 +655,12 @@ private fun DetailColumn(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(modifier = modifier.fillMaxHeight(), shape = EmShapes.Inner, color = color.copy(alpha = 0.07f)) {
+    Surface(modifier = modifier.fillMaxHeight(), shape = EmShapes.Inner, color = NeutralTile) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(color, CircleShape))
                 Spacer(Modifier.width(6.dp))
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = color)
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             Text(subtitle, style = MaterialTheme.typography.labelSmall, color = AxisText)
             content()
@@ -705,7 +729,11 @@ private fun DayDetailCard(d: TimelineDay, threshold: Int) {
             d.externalPredictions.forEach {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(it.model, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    EmPill("${(it.probability * 100).roundToInt()} % de risc de fatiga alta", EmColors.Teal)
+                    Text(
+                        "${(it.probability * 100).roundToInt()} % de risc de fatiga alta",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
@@ -753,15 +781,16 @@ private fun avatarText(id: String): String {
 
 @Composable
 private fun ClinicianPatientRow(p: ClinicianPatient, onClick: () -> Unit) {
-    val accent = if (p.possibleBrot30d) EmColors.RiskHigh else EmColors.Teal
+    val accent = if (p.possibleBrot30d) EmColors.RiskHigh else EmColors.TextMuted
     Card(
         modifier = Modifier.fillMaxWidth().clip(EmShapes.Card).clickable(onClick = onClick),
         shape = EmShapes.Card,
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, HairLine),
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(46.dp).background(accent.copy(alpha = 0.14f), CircleShape),
+                Modifier.size(40.dp).background(if (p.possibleBrot30d) accent.copy(alpha = 0.10f) else NeutralTile, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(avatarText(p.patientId), fontWeight = FontWeight.Bold, color = accent, textAlign = TextAlign.Center)
@@ -776,11 +805,6 @@ private fun ClinicianPatientRow(p: ClinicianPatient, onClick: () -> Unit) {
                 }
                 if (p.possibleBrot30d) {
                     EmPill("Possible brot en els últims 30 dies", EmColors.RiskHigh)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EmPill("${p.logsLast30d}/30 registres", EmColors.Teal)
-                    EmPill("fatiga ${p.meanFatigue30d?.let { fmt1(it) } ?: "–"}", PatientBlue)
-                    EmPill("${p.highFatigueDays30d} d. alta", if (p.highFatigueDays30d > 0) EmColors.Orange else AxisText)
                 }
                 Text(
                     "30 dies: ${p.logsLast30d} registres · fatiga mitjana ${p.meanFatigue30d?.let { fmt1(it) } ?: "–"}" +
@@ -828,16 +852,13 @@ private fun ClinicalSummarySection(patientId: String, viewer: String) {
 
     Spacer(Modifier.height(4.dp))
     Column {
-        Text("Resum per a la consulta", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-            EmPill("Últims $SUMMARY_DAYS dies", EmColors.Teal)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "El mateix per al pacient i per a l'equip clínic",
-                style = MaterialTheme.typography.bodySmall,
-                color = AxisText,
-            )
-        }
+        Text("Resum per a la consulta", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Últims $SUMMARY_DAYS dies · el mateix per al pacient i per a l'equip clínic",
+            style = MaterialTheme.typography.bodySmall,
+            color = AxisText,
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 
     val s = summary
@@ -871,20 +892,23 @@ private fun SummaryOverviewCard(s: ClinicalSummary) {
         )
         val a = s.accuracy
         if (a != null && (a.nDays ?: 0) > 0) {
-            Surface(shape = EmShapes.Inner, color = EmColors.TealContainer.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+            Surface(shape = EmShapes.Inner, color = NeutralTile, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Encert de l'app (últims 30 dies)", style = MaterialTheme.typography.labelMedium, color = AxisText)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "${a.hits ?: 0} de ${a.nDays} dies",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = EmColors.Teal,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                         )
                         val rate = a.hitRate?.let { if (it <= 1.0) it * 100 else it }
                             ?: ((a.hits ?: 0) * 100.0 / (a.nDays ?: 1))
-                        EmPill("${rate.roundToInt()} % d'encert", EmColors.RiskLow)
+                        Text(
+                            "${rate.roundToInt()} % d'encert",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AxisText,
+                        )
                     }
                     if ((a.badDays ?: 0) > 0) {
                         val ant = a.badDaysAnticipated ?: 0
@@ -903,16 +927,16 @@ private fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modi
     Box(
         modifier
             .fillMaxWidth()
-            .height(8.dp)
+            .height(4.dp)
             .clip(EmShapes.Pill)
-            .background(color.copy(alpha = 0.15f)),
+            .background(HairLine),
     ) {
         Box(
             Modifier
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .height(8.dp)
+                .height(4.dp)
                 .clip(EmShapes.Pill)
-                .background(color),
+                .background(color.copy(alpha = 0.75f)),
         )
     }
 }
@@ -924,7 +948,7 @@ private fun WeeklyCard(s: ClinicalSummary) {
     SectionCard("Evolució setmanal (mitjanes)") {
         Column(Modifier.fillMaxWidth().clip(EmShapes.Inner)) {
             Row(
-                Modifier.fillMaxWidth().background(EmColors.TealContainer).padding(horizontal = 8.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().background(NeutralTile).padding(horizontal = 8.dp, vertical = 8.dp),
             ) {
                 listOf("Setmana", "Fatiga", "Son", "Estrès", "Activ.").forEachIndexed { i, h ->
                     Text(
@@ -932,7 +956,7 @@ private fun WeeklyCard(s: ClinicalSummary) {
                         modifier = Modifier.weight(if (i == 0) 1.6f else 1f),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = EmColors.Teal,
+                        color = AxisText,
                         textAlign = if (i == 0) TextAlign.Start else TextAlign.End,
                     )
                 }
@@ -941,7 +965,7 @@ private fun WeeklyCard(s: ClinicalSummary) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .background(if (idx % 2 == 1) EmColors.Background else Color.Transparent)
+                        .background(if (idx % 2 == 1) NeutralTile.copy(alpha = 0.5f) else Color.Transparent)
                         .padding(horizontal = 8.dp, vertical = 7.dp),
                 ) {
                     Text(shortDate(w.week.take(10)), modifier = Modifier.weight(1.6f), style = MaterialTheme.typography.bodySmall)
@@ -950,7 +974,7 @@ private fun WeeklyCard(s: ClinicalSummary) {
                             v?.let { fmt1(it) } ?: "–",
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodySmall,
-                            fontWeight = if (j == 0) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (j == 0) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (j == 0) PatientBlue else Color.Unspecified,
                             textAlign = TextAlign.End,
                         )
@@ -971,7 +995,7 @@ private fun SymptomsCard(s: ClinicalSummary) {
         val max = (s.symptomCounts.values.maxOrNull() ?: 1).coerceAtLeast(1)
         s.symptomCounts.entries.sortedByDescending { it.value }.forEach { (k, n) ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SummaryRow(symptomLabel(k).replaceFirstChar { it.uppercase() }, if (n == 1) "1 dia" else "$n dies", PatientBlue)
+                SummaryRow(symptomLabel(k).replaceFirstChar { it.uppercase() }, if (n == 1) "1 dia" else "$n dies")
                 ProgressBar(n.toFloat() / max, PatientBlue)
             }
         }
@@ -986,9 +1010,9 @@ private fun TriggersCard(s: ClinicalSummary) {
             Text("Encara no hi ha cap desencadenant clar.", style = MaterialTheme.typography.bodyMedium, color = AxisText)
         }
         relevant.forEach { t ->
-            Surface(shape = EmShapes.Inner, color = EmColors.OrangeContainer.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+            Surface(shape = EmShapes.Inner, color = NeutralTile, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).background(EmColors.Orange, CircleShape))
+                    Box(Modifier.size(6.dp).background(EmColors.TextMuted, CircleShape))
                     Spacer(Modifier.width(10.dp))
                     Text(t.text ?: t.label, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -1005,7 +1029,7 @@ private fun PerceivedCard(s: ClinicalSummary) {
     SectionCard("El que nota el pacient vs el que diuen les dades") {
         p.insights.forEach {
             Row(verticalAlignment = Alignment.Top) {
-                Icon(Icons.Filled.Info, contentDescription = null, tint = EmColors.Teal, modifier = Modifier.size(16.dp).padding(top = 2.dp))
+                Icon(Icons.Filled.Info, contentDescription = null, tint = EmColors.TextMuted, modifier = Modifier.size(16.dp).padding(top = 2.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(it, style = MaterialTheme.typography.bodyMedium)
             }
