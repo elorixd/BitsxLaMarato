@@ -12,12 +12,12 @@ from functools import lru_cache
 from typing import Literal
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from . import config, cost, db
 from .features import build_prediction_row, build_training_table
-from .model import PersonalModel, PopulationModel, explain
+from .model import PersonalModel, PopulationModel, _with, explain, what_if
 from .weather import get_weather, tomorrow_forecast
 
 app = FastAPI(title="El meu dia amb EM — API", version="0.1.0")
@@ -175,8 +175,17 @@ def list_logs(patient_id: str, days: int = 30):
 
 
 @app.get("/patients/{patient_id}/prediction/tomorrow")
-def predict_tomorrow(patient_id: str):
-    """Risc de fatiga alta demà + motius (sense caixes negres)."""
+def predict_tomorrow(
+    patient_id: str,
+    sleep_tonight: float | None = Query(None, ge=0, le=14, description="Simulador: hores de son previstes aquesta nit"),
+    activity_today: int | None = Query(None, ge=0, le=10, description="Simulador: activitat d'avui (0-10)"),
+    stress_today: int | None = Query(None, ge=0, le=10, description="Simulador: estrès d'avui (0-10)"),
+):
+    """Risc de fatiga alta demà + motius + escenaris "I si...?" (sense caixes negres).
+
+    Sense paràmetres: suposa el son habitual de la persona aquesta nit.
+    Amb paràmetres: funciona com a simulador per planificar el dia.
+    """
     _require_patient(patient_id)
     logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
     if logs.empty:
@@ -200,16 +209,28 @@ def predict_tomorrow(patient_id: str):
     w_today = w[w["date"] == today].iloc[0].to_dict()
     w_tomorrow = w[w["date"] == tomorrow].iloc[0].to_dict()
     last3 = w[(w["date"] < tomorrow) & (w["date"] >= tomorrow - timedelta(days=3))]["tmax"].tolist()
-    row = build_prediction_row(last, w_today, w_tomorrow, last3)
+    usual_sleep = round(float(logs["sleep_hours"].tail(30).median()) * 2) / 2  # son habitual (arrodonit a 0,5 h)
+    row = build_prediction_row(last, w_today, w_tomorrow, last3,
+                               sleep_tonight=sleep_tonight if sleep_tonight is not None else usual_sleep)
+    overrides = {k: float(v) for k, v in {"activity": activity_today, "stress": stress_today}.items() if v is not None}
+    if overrides:
+        row = _with(row, **overrides)
 
     model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
     result = explain(model, row)
+    result["what_if"] = what_if(model, row)
     return {
         "date": tomorrow.isoformat(),
         "based_on_log_date": last["date"],
         "prediction": result,
         "weather_tomorrow": {k: (round(w_tomorrow[k], 1) if k != "source" else w_tomorrow[k])
                              for k in ["tmax", "tmin", "humidity", "pressure", "daylight_h", "source"]},
+        "assumptions": {
+            "sleep_tonight": row["sleep_tonight"],
+            "sleep_tonight_is_usual": sleep_tonight is None,
+            "activity_today": row["activity"],
+            "stress_today": row["stress"],
+        },
         "clinical_alert": None,
         "disclaimer": "Orientatiu. No substitueix el criteri del teu equip clínic.",
     }

@@ -9,9 +9,15 @@ Estados: `libre` · `en curso` · `hecho` · `bloqueado (motivo)`.
 | 2 | Instalar dependencias, ejecutar `generate_data`, `train` y tests | Python | ia-joel | hecho |
 | 3 | Pantallas Registre y Demà | Kotlin | ia-joel | hecho (sin compilar) |
 | 4 | Pantallas Cost ocult y Privacitat | Kotlin | ia-joel | hecho (sin compilar) |
-| 5 | Primera compilación en Android Studio + emulador | Kotlin | — | libre |
-| 6 | Integración completa app ↔ backend (flujo completo) | Todos | — | libre |
+| 5 | Primera compilación en Android Studio + emulador | Kotlin | compañero | libre (le toca) |
+| 6 | Integración completa app ↔ backend (flujo completo) | Kotlin + Python | compañero + joel | libre |
 | 7 | Panel para el equipo clínico (resumen entre visitas) | Python/Web | — | libre |
-| 8 | Escalabilidad a ELA (voz / aviso en el reloj) — idea o prototipo | Kotlin | — | libre |
+| 8 | Escalabilidad a ELA (voz / aviso en el reloj) — idea o prototipo | Kotlin | compañero | libre (le toca) |
 | 9 | Slides y guion de la demo | Pitch | — | libre |
 | 10 | Docs: README, API, DADES, PLA | Docs | ia-joel | hecho |
+
+## Reparto (2026-12-12)
+
+- **joel + ia-joel → parte de IA**: modelo, explicaciones, evaluación, datos (`backend/app/model.py`, `features.py`, `synth.py`, `scripts/`).
+- **compañero + su IA → app Android**: todo lo que hay en `android/`.
+- La frontera es el contrato de API (`docs/API.md`). Si la parte de IA añade campos o endpoints nuevos, se avisará con un mensaje en `mensajes/`.

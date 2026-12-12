@@ -19,7 +19,7 @@ TIMEZONE = "Europe/Madrid"
 
 # Dataset sintètic
 N_PATIENTS = 60
-N_DAYS = 365
+N_DAYS = 730
 DEMO_PATIENT_ID = "P001"
 RANDOM_SEED = 42
 

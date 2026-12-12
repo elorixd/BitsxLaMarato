@@ -146,7 +146,8 @@ TYPICAL_CHANGE = {
     "heat": (4.0, "Fer 4 °C més de calor (per sobre de 24 °C)"),
     "temp_jump": (5.0, "Un canvi brusc de temperatura d'un dia per l'altre"),
     "cold_drop": (4.0, "Una baixada sobtada de temperatura (primers freds)"),
-    "sleep_deficit": (2.0, "Dormir 2 hores menys"),
+    "sleep_deficit": (2.0, "Haver dormit 2 hores menys la nit anterior"),
+    "sleep_tonight_deficit": (2.0, "Dormir 2 hores menys la nit abans"),
     "stress": (3.0, "Un dia més estressant (+3 punts)"),
     "overexertion": (3.0, "Un dia de molta activitat"),
     "humidity": (20.0, "Més humitat (+20%)"),
@@ -171,7 +172,8 @@ def describe(feature: str, row: dict) -> str:
         "humidity": f"Humitat alta ({row.get('humidity', 0):.0f}%)",
         "pressure_change": f"Canvi de pressió atmosfèrica ({row.get('pressure_change', 0):+.0f} hPa)",
         "daylight": f"Hores de llum ({row.get('daylight', 0):.1f} h)",
-        "sleep_deficit": f"Poc son ({row.get('sleep_hours', 0):.1f} h)",
+        "sleep_deficit": f"Poc son la nit passada ({row.get('sleep_hours', 0):.1f} h)",
+        "sleep_tonight_deficit": f"Previsió de poc son aquesta nit ({row.get('sleep_tonight', 0):.1f} h)",
         "stress": f"Estrès alt avui ({row.get('stress', 0):.0f}/10)",
         "overexertion": f"Molta activitat avui ({row.get('activity', 0):.0f}/10)",
         "fatigue_today": f"Fatiga d'avui ({row.get('fatigue_today', 0):.0f}/10)",
@@ -184,8 +186,67 @@ def explain(model: PersonalModel, row: dict, min_effect: float = 0.10, top: int 
     ranked = sorted(contrib.items(), key=lambda kv: -abs(kv[1]))
     up = [{"factor": f, "text": describe(f, row), "effect": round(v, 3)} for f, v in ranked if v > min_effect][:top]
     down = [{"factor": f, "text": describe(f, row), "effect": round(v, 3)} for f, v in ranked if v < -min_effect][:top]
+    tips = []
+    for r in up:
+        tip = TIPS.get(r["factor"])
+        if tip and tip not in tips:
+            tips.append(tip)
     return {"probability": round(p, 3), "risk_level": risk_level(p), "reasons": up, "protective": down,
-            "personalization_days": model.n_days}
+            "tips": tips, "personalization_days": model.n_days}
+
+
+# Consells generals d'autogestió de l'energia (no són consells clínics)
+TIPS = {
+    "heat": "Fa calor: deixa les tasques exigents per a primera hora i mantén-te fresc (aigua, ventilador, dutxa tèbia).",
+    "humidity": "Ambient xafogós: hidrata't i evita llocs tancats i calorosos.",
+    "temp_jump": "Canvi brusc de temps: reserva energia i no omplis massa l'agenda.",
+    "cold_drop": "Arriba el fred: abriga't i planifica pauses.",
+    "sleep_deficit": "Has dormit poc: intenta fer una migdiada curta o anar a dormir abans.",
+    "sleep_tonight_deficit": "Prioritza el descans aquesta nit.",
+    "overexertion": "Avui has fet molt: demà alterna activitat i descans.",
+    "stress": "Busca un moment per desconnectar avui.",
+}
+
+
+# ---------------------------------------------------------------- "I si...?"
+def _with(row: dict, **changes) -> dict:
+    """Còpia de la fila amb canvis, recalculant les variables derivades."""
+    r = dict(row, **changes)
+    r["sleep_tonight_deficit"] = max(0.0, 7.0 - r["sleep_tonight"])
+    r["overexertion"] = max(0.0, r["activity"] - 6.0)
+    return r
+
+
+def what_if(model: "PersonalModel", row: dict, top: int = 3) -> list[dict]:
+    """Escenaris que la persona pot planificar i com canviarien el risc de demà.
+
+    Només variem coses que depenen d'ella (son d'aquesta nit, activitat i estrès
+    d'avui), mai la meteo. Resultat ordenat per impacte.
+    """
+    base = float(model.predict(row)[0])
+    scenarios = []
+
+    def add(action: str, text: str, new_row: dict):
+        p = float(model.predict(new_row)[0])
+        scenarios.append({"action": action, "text": text, "probability": round(p, 3),
+                          "delta": round(p - base, 3)})
+
+    sleep = row["sleep_tonight"]
+    if sleep < 8:
+        add("sleep_more", "Si aquesta nit dorms 8 hores", _with(row, sleep_tonight=8.0))
+    if sleep > 5.5:
+        add("sleep_less", "Si aquesta nit només dorms 5 hores", _with(row, sleep_tonight=5.0))
+    act = row["activity"]
+    if act > 6:
+        add("activity_less", "Si avui limites l'activitat a un nivell moderat (5/10)", _with(row, activity=5.0))
+    elif act < 9:
+        add("activity_more", "Si avui fas molta activitat (9/10)", _with(row, activity=9.0))
+    if row["stress"] >= 5:
+        add("stress_less", "Si avui redueixes l'estrès 3 punts", _with(row, stress=max(0.0, row["stress"] - 3)))
+
+    scenarios = [s for s in scenarios if abs(s["delta"]) >= 0.01]
+    return sorted(scenarios, key=lambda s: -abs(s["delta"]))[:top]
+
 
 
 def auc(y: np.ndarray, score: np.ndarray) -> float:
