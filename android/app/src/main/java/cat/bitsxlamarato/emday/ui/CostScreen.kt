@@ -73,7 +73,7 @@ private fun parseNumber(text: String): Double? =
 fun CostScreen(modifier: Modifier = Modifier) {
     // Estat de la pantalla
     var summary by remember { mutableStateOf<HiddenCost?>(null) }
-    // Despeses afegides per la persona des de l'app (per a la fila desplegable "Afegits")
+    // Despeses afegides per la persona des de l'app (es mostren dins de cada categoria desplegable)
     var added by remember { mutableStateOf<List<Expense>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -86,7 +86,7 @@ fun CostScreen(modifier: Modifier = Modifier) {
         error = null
         try {
             summary = ApiClient.api.hiddenCost(ApiClient.patientId)
-            // Si la llista falla, el resum es mostra igualment (sense la fila "Afegits")
+            // Si la llista falla, el resum es mostra igualment (sense el detall de cada categoria)
             added = try {
                 ApiClient.api.expenses(ApiClient.patientId).filter { it.source == "app" }
             } catch (e: Exception) {
@@ -220,13 +220,11 @@ private fun BreakdownCard(data: HiddenCost, added: List<Expense>) {
             if (data.byCategory.isEmpty()) {
                 Text("Encara no has registrat cap despesa.")
             }
+            // Cada categoria es pot desplegar per veure les despeses que hi ha afegit la persona
+            val addedByCategory = added.groupBy { it.category }
             data.byCategory.forEach { (key, amount) ->
-                Row(Modifier.fillMaxWidth()) {
-                    Text(categoryLabels[key] ?: key, modifier = Modifier.weight(1f))
-                    Text(formatEur(amount), fontWeight = FontWeight.Bold)
-                }
+                CategoryRow(key, amount, addedByCategory[key].orEmpty())
             }
-            if (added.isNotEmpty()) AddedExpensesRow(added)
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth()) {
                 Text("Total", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
@@ -240,10 +238,9 @@ private fun BreakdownCard(data: HiddenCost, added: List<Expense>) {
     }
 }
 
-// Fila desplegable "Afegits": les despeses que la persona ha afegit des de l'app.
-// Ja estan sumades a les categories de dalt; aquí es poden veure una a una.
+// Fila d'una categoria, desplegable: a dins, les despeses d'aquesta categoria afegides des de l'app.
 @Composable
-private fun AddedExpensesRow(added: List<Expense>) {
+private fun CategoryRow(key: String, amount: Double, added: List<Expense>) {
     var expanded by remember { mutableStateOf(false) }
     Column {
         Row(
@@ -254,26 +251,27 @@ private fun AddedExpensesRow(added: List<Expense>) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "${if (expanded) "▾" else "▸"} Afegits (${added.size})",
+                "${if (expanded) "▾" else "▸"} ${categoryLabels[key] ?: key}",
                 modifier = Modifier.weight(1f),
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
             )
-            Text(formatEur(added.sumOf { it.amountEur }), fontWeight = FontWeight.Bold)
+            Text(formatEur(amount), fontWeight = FontWeight.Bold)
         }
         if (expanded) {
-            Text(
-                "Ja inclosos a les categories de dalt.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (added.isEmpty()) {
+                Text(
+                    "Encara no hi has afegit cap despesa.",
+                    modifier = Modifier.padding(start = 16.dp, bottom = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             added.forEach { e ->
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 2.dp, bottom = 2.dp)) {
                     Column(Modifier.weight(1f)) {
+                        val title = e.description?.takeIf { it.isNotBlank() } ?: (categoryLabels[e.category] ?: e.category)
                         val hours = e.hours?.let { " · ${String.format(Locale.forLanguageTag("ca-ES"), "%,.1f", it)} h" } ?: ""
-                        Text("${categoryLabels[e.category] ?: e.category}$hours", style = MaterialTheme.typography.bodyMedium)
-                        val detail = listOfNotNull(e.date, e.description?.takeIf { it.isNotBlank() }).joinToString(" · ")
-                        Text(detail, style = MaterialTheme.typography.bodySmall,
+                        Text("$title$hours", style = MaterialTheme.typography.bodyMedium)
+                        Text(e.date, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(formatEur(e.amountEur), style = MaterialTheme.typography.bodyMedium)

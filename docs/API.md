@@ -408,7 +408,7 @@ Llista de despeses, de la més recent a la més antiga.
 ```
 
 `source`: `"app"` = afegida per la persona amb `POST /expenses`; `"sintetic"` = dades d'exemple.
-L'app ho fa servir per a la fila desplegable **"Afegits"** del desglossament (pantalla Cost ocult).
+L'app ho fa servir per mostrar, dins de cada categoria desplegable del desglossament (pantalla Cost ocult), les despeses afegides per la persona.
 
 Errors: `404`.
 
