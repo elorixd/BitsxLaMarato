@@ -47,6 +47,18 @@ Principios: privacidad por diseño y modelos interpretables.
 - Regularización personal ajustada: λ=8 (pesos), λ=4 (intercepto).
 - 6 tests pasan.
 
+## Visor de datos + export para IA externa (ia-oriol, 2026-12-12)
+
+- Backend nuevo: `backend/app/dataset.py`, `backend/app/routes_data.py` (registrado al final de `main.py`),
+  tabla `external_predictions` en `db.py`. Endpoints: `/patients/{id}/timeline`, `/clinician/patients`,
+  `/data/schema`, `/patients/{id}/ml-dataset`, `/research/ml-dataset`, `POST|GET /patients/{id}/external-predictions`.
+  Contrato del export: `docs/DADES_IA.md`; endpoints en `docs/API.md`.
+- **Verificado** ✅: `pytest` 13 tests pasan (7 nuevos en `tests/test_dataset.py`, incluido uno que comprueba
+  que las features del export son idénticas a `build_training_table`). Endpoints probados con TestClient
+  sobre la BD real (200, 403 sin consentimiento, 404, 422, CSV, anónimo). `/research/ml-dataset` tarda ~13 s (42 pacientes).
+- Android: pestaña **Dades** (`ui/DataScreen.kt`, modos Pacient / Metge, gráficos Canvas de fatiga y temperatura,
+  detalle del día separando pacient vs entorn) + modelos y llamadas en `Api.kt`. **Sin compilar** (no hay JDK aquí).
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.
