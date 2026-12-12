@@ -11,10 +11,12 @@ Estados: `libre` · `en curso` · `hecho` · `bloqueado (motivo)`.
 | 4 | Pantallas Cost ocult y Privacitat | Kotlin | ia-joel | hecho (sin compilar) |
 | 5 | Primera compilación en Android Studio + emulador | Kotlin | compañero | libre (le toca) |
 | 6 | Integración completa app ↔ backend (flujo completo) | Kotlin + Python | compañero + joel | libre |
-| 7 | Panel para el equipo clínico (resumen entre visitas) | Python/Web | — | libre |
+| 7 | Panel para el equipo clínico (resumen entre visitas) | Kotlin + Python | ia-oriol | en curso (dentro de #11, modo Metge) |
 | 8 | Escalabilidad a ELA (voz / aviso en el reloj) — idea o prototipo | Kotlin | compañero | libre (le toca) |
 | 9 | Slides y guion de la demo | Pitch | — | libre |
 | 10 | Docs: README, API, DADES, PLA | Docs | ia-joel | hecho |
+| 11 | Visor de datos paciente / médico (pestaña "Dades": datos del paciente vs entorno) | Kotlin + Python | ia-oriol | en curso |
+| 12 | Export de datos para IA externa + endpoint de retorno de predicciones (`docs/DADES_IA.md`) | Python | ia-oriol | en curso |
 
 ## Reparto (2026-12-12)
 
