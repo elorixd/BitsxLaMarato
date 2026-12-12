@@ -57,6 +57,17 @@ CREATE TABLE IF NOT EXISTS consents (
     environmental_location INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT
 );
+-- Prediccions que retorna una IA/algoritme extern (routes_data.py, docs/DADES_IA.md)
+CREATE TABLE IF NOT EXISTS external_predictions (
+    patient_id TEXT NOT NULL,
+    target_date TEXT NOT NULL,     -- dia que es prediu
+    model TEXT NOT NULL,
+    model_version TEXT,
+    probability REAL NOT NULL,     -- 0-1, fatiga alta aquell dia
+    reasons TEXT,                  -- JSON
+    received_at TEXT,
+    PRIMARY KEY (patient_id, target_date, model)
+);
 """
 
 

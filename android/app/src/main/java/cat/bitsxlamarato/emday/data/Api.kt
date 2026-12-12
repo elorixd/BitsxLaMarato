@@ -9,6 +9,7 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 // ---------------------------------------------------------------------------
 // Models (mateixos camps que el backend; veure docs/API.md)
@@ -113,6 +114,74 @@ data class Consent(
     @SerializedName("environmental_location") val environmentalLocation: Boolean = true,
 )
 
+// --- Visor de dades (pacient / metge). Veure docs/API.md, secció "Visor de dades" ---
+
+/** El que registra el pacient a l'app. */
+data class PatientDay(
+    val fatigue: Int,
+    @SerializedName("sleep_hours") val sleepHours: Double,
+    val stress: Int,
+    val activity: Int,
+    val symptoms: List<String> = emptyList(),
+    @SerializedName("new_symptom_over_24h") val newSymptomOver24h: Boolean = false,
+)
+
+/** El que NO ve del pacient: meteo del lloc on viu. */
+data class EnvironmentDay(
+    val tmax: Double,
+    val tmin: Double,
+    val humidity: Double,
+    val pressure: Double,
+    @SerializedName("daylight_h") val daylightH: Double,
+    val source: String,
+)
+
+data class ExternalPredictionBrief(val model: String, val probability: Double)
+
+data class TimelineDay(
+    val date: String,
+    val pacient: PatientDay?,      // null = aquell dia no hi ha registre
+    val entorn: EnvironmentDay?,   // null = sense consentiment d'ubicació o sense meteo
+    @SerializedName("high_fatigue") val highFatigue: Boolean?,
+    @SerializedName("external_predictions") val externalPredictions: List<ExternalPredictionBrief> = emptyList(),
+)
+
+data class TimelineSummary(
+    @SerializedName("n_days") val nDays: Int,
+    @SerializedName("n_logs") val nLogs: Int,
+    @SerializedName("adherence_pct") val adherencePct: Double,
+    @SerializedName("high_fatigue_days") val highFatigueDays: Int? = null,
+    @SerializedName("mean_fatigue") val meanFatigue: Double? = null,
+    @SerializedName("mean_sleep_hours") val meanSleepHours: Double? = null,
+    @SerializedName("mean_stress") val meanStress: Double? = null,
+    @SerializedName("mean_activity") val meanActivity: Double? = null,
+    @SerializedName("possible_brot_days") val possibleBrotDays: Int? = null,
+    @SerializedName("hot_days") val hotDays: Int? = null,
+)
+
+data class TimelineResponse(
+    @SerializedName("patient_id") val patientId: String,
+    val viewer: String,
+    val from: String,
+    val to: String,
+    @SerializedName("high_fatigue_threshold") val highFatigueThreshold: Int,
+    @SerializedName("environment_shared") val environmentShared: Boolean,
+    val summary: TimelineSummary,
+    val days: List<TimelineDay>,
+)
+
+data class ClinicianPatient(
+    @SerializedName("patient_id") val patientId: String,
+    val sex: String?,
+    val age: Int?,
+    val edss: Double?,
+    @SerializedName("last_log") val lastLog: String?,
+    @SerializedName("logs_last_30d") val logsLast30d: Int,
+    @SerializedName("mean_fatigue_30d") val meanFatigue30d: Double?,
+    @SerializedName("high_fatigue_days_30d") val highFatigueDays30d: Int,
+    @SerializedName("possible_brot_30d") val possibleBrot30d: Boolean,
+)
+
 // ---------------------------------------------------------------------------
 // Endpoints
 // ---------------------------------------------------------------------------
@@ -138,6 +207,17 @@ interface EmApi {
 
     @PUT("patients/{id}/consent")
     suspend fun setConsent(@Path("id") id: String, @Body c: Consent): Consent
+
+    /** viewer = "patient" o "clinician" (el metge rep 403 si no hi ha consentiment). */
+    @GET("patients/{id}/timeline")
+    suspend fun timeline(
+        @Path("id") id: String,
+        @Query("days") days: Int,
+        @Query("viewer") viewer: String,
+    ): TimelineResponse
+
+    @GET("clinician/patients")
+    suspend fun clinicianPatients(): List<ClinicianPatient>
 }
 
 object ApiClient {

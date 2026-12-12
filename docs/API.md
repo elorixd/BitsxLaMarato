@@ -52,6 +52,13 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | GET | `/patients/{id}/clinician-summary?days=90` | Resum per a la consulta (cal consentiment) | no |
 | GET | `/research/cost-summary` | Mètrica agregada i anònima | no |
 | GET | `/model/learning-curve` | Encert del model segons els dies de registre | no |
+| GET | `/patients/{id}/timeline?days=60&viewer=patient` | Visor: dades dia a dia, **pacient** vs **entorn** (`viewer=clinician` exigeix consentiment) | `timeline` |
+| GET | `/clinician/patients` | Pacients que comparteixen dades amb l'equip clínic | `clinicianPatients` |
+| GET | `/data/schema` | Diccionari de dades per a la IA externa | no |
+| GET | `/patients/{id}/ml-dataset` | Export per a una IA externa (veure `docs/DADES_IA.md`) | no |
+| GET | `/research/ml-dataset` | Export poblacional anònim (només amb consentiment de recerca) | no |
+| POST | `/patients/{id}/external-predictions` | La IA externa retorna prediccions | no |
+| GET | `/patients/{id}/external-predictions` | Prediccions rebudes + fatiga real | no |
 
 Els números dels exemples són **il·lustratius**: depenen de les dades sintètiques i de la meteo del dia.
 
@@ -512,3 +519,57 @@ Com millora l'encert del model personal segons els dies de registre. Es calcula 
   "metric": "AUC dins de cada persona (mitjana), test = 25% final dels dies"
 }
 ```
+
+---
+
+# Visor de dades i IA externa
+
+Endpoints nous (ia-oriol, tasques 11-12). No canvien cap dels anteriors.
+El format per a la IA externa està documentat a part: **[`docs/DADES_IA.md`](DADES_IA.md)**.
+
+## GET `/patients/{id}/timeline?days=60&viewer=patient`
+
+Un element per **cada dia del calendari** (també els dies sense registre, amb `"pacient": null`),
+separant el que registra el pacient del que ve de l'entorn. `days` entre 1 i 730.
+`viewer=clinician` → `403` si la persona no ha consentit `share_with_clinician`.
+Si `environmental_location` és `false`, `entorn` és `null` i `environment_shared` és `false`.
+
+```json
+{
+  "patient_id": "P001",
+  "viewer": "patient",
+  "from": "2026-11-29",
+  "to": "2026-12-12",
+  "high_fatigue_threshold": 7,
+  "environment_shared": true,
+  "summary": {"n_days": 14, "n_logs": 12, "adherence_pct": 85.7, "high_fatigue_days": 0, "mean_fatigue": 4.0,
+              "mean_sleep_hours": 8.0, "mean_stress": 5.7, "mean_activity": 6.6, "possible_brot_days": 0, "hot_days": 0},
+  "days": [
+    {"date": "2026-12-11",
+     "pacient": {"fatigue": 5, "sleep_hours": 7.7, "stress": 5, "activity": 5, "symptoms": [], "new_symptom_over_24h": false},
+     "entorn": {"tmax": 16.1, "tmin": 9.4, "humidity": 69.0, "pressure": 1014.2, "daylight_h": 9.2, "source": "open-meteo"},
+     "high_fatigue": false,
+     "external_predictions": [{"model": "nom-del-model", "probability": 0.31}]}
+  ]
+}
+```
+
+Si no hi ha cap registre al període, `summary` només porta `n_days`, `n_logs` i `adherence_pct`.
+
+## GET `/clinician/patients`
+
+Persones amb `share_with_clinician = true`, ordenades: primer les que tenen un **possible brot** als
+últims 30 dies, després per dies de fatiga alta.
+
+```json
+[
+  {"patient_id": "P035", "sex": "F", "age": 38, "edss": 1.5, "last_log": "2026-12-11",
+   "logs_last_30d": 22, "mean_fatigue_30d": 4.9, "high_fatigue_days_30d": 7, "possible_brot_30d": true}
+]
+```
+
+## Export per a IA externa
+
+`GET /data/schema`, `GET /patients/{id}/ml-dataset`, `GET /research/ml-dataset`,
+`POST` i `GET /patients/{id}/external-predictions`: veure **[`docs/DADES_IA.md`](DADES_IA.md)**.
+

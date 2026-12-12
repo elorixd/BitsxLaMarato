@@ -365,3 +365,9 @@ def research_cost_summary():
     """Mètrica agregada i anònima per a polítiques públiques (només amb consentiment)."""
     ids = db.query_df("SELECT patient_id FROM consents WHERE research_anonymized = 1")["patient_id"].tolist()
     return cost.aggregate([_hidden_cost_for(pid) for pid in ids])
+
+
+# ---------------------------------------------------------------- visor de dades + export per a IA externa
+from .routes_data import router as data_router  # noqa: E402  (ia-oriol, tasques 11-12)
+
+app.include_router(data_router)
