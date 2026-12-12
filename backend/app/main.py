@@ -16,7 +16,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from . import config, cost, db, feedback, perceived, uhthoff
+from . import config, cost, db, demo, feedback, perceived, uhthoff
 from .features import build_prediction_row, build_training_table
 from .model import PersonalModel, PopulationModel, _with, explain, what_if
 from .weather import get_weather, tomorrow_forecast
@@ -33,6 +33,7 @@ def bootstrap() -> None:
         tables = synth.generate()
         synth.save(tables)
         db.load_synthetic(tables)
+        demo.apply_scenario()  # mala ratxa guionitzada de P001 (abans del backfill de prediccions)
     db.init_db()
     if not config.MODEL_PATH.exists():
         train_population().save()

@@ -103,6 +103,13 @@ Principios: privacidad por diseño y modelos interpretables.
 - **Verificado** ✅: 53 tests; flujo del médico probado contra el servidor real; **las dos variantes compilan**
   (Gradle 8.9 + JBR 21 desde terminal). Sin probar todavía en emulador.
 
+## Novedades parte de IA (2026-12-12, ~15:30) — escenario de demo de P001
+
+- `app/demo.py`: **mala racha guionizada de P001** hace ~10 días (sobreesfuerzo varios días + poco sueño → 2 días malos).
+  Se aplica al generar la BD (antes del backfill). Las **predicciones siguen siendo honestas**: se recalculan con `feedback.backfill`.
+- Resultado en `/accuracy`: «ha encertat 25 de 26 dies. Dels 3 dies dolents, en va avisar 2» (antes: el único día malo, sin avisar).
+- BD existente: `python -m scripts.demo_reset` (no hace falta borrar `data/`).
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.
