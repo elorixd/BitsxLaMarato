@@ -22,7 +22,7 @@ import pandas as pd
 from . import config
 from .features import FEATURES
 
-PERSONAL_PRIOR_STRENGTH = 15.0  # com més gran, més s'assembla al poblacional
+PERSONAL_PRIOR_STRENGTH = 8.0  # com més gran, més s'assembla al poblacional (ajustat amb scripts/learning_curve.py)
 
 
 def _sigmoid(z):
@@ -110,7 +110,7 @@ class PersonalModel:
         if len(table) == 0:
             return cls(pop, pop.w.copy(), 0, dict(zip(FEATURES, pop.scaler.mean)))
         X = pop.scaler.transform(table)
-        w = fit_logistic(X, table["y"].to_numpy(float), prior=pop.w, lam=strength, intercept_lam=strength / 10)
+        w = fit_logistic(X, table["y"].to_numpy(float), prior=pop.w, lam=strength, intercept_lam=strength / 2)
         baseline = table[FEATURES].median().to_dict()
         return cls(pop, w, len(table), baseline)
 

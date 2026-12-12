@@ -143,7 +143,7 @@ Instal·la les dependències:
 pip install -r requirements.txt
 ```
 
-Genera el dataset sintètic (60 pacients, 365 dies, meteo real de Barcelona) i carrega'l a la base de dades:
+Genera el dataset sintètic (60 pacients, 2 anys, meteo real de Barcelona) i carrega'l a la base de dades:
 
 ```bash
 python -m scripts.generate_data

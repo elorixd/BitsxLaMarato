@@ -7,7 +7,7 @@ import pytest
 
 from app import config, cost, synth
 from app.features import FEATURES, build_training_table
-from app.model import PersonalModel, PopulationModel, auc, explain
+from app.model import PersonalModel, PopulationModel, auc, explain, what_if
 from app.weather import synthetic_weather
 
 END = date(2025, 12, 31)
@@ -69,3 +69,20 @@ def test_hidden_cost():
     assert r["aid"]["out_of_pocket_during_wait_eur"] == 100.0
     assert r["aid"]["out_of_pocket_before_aid_eur"] == 150.0
     assert r["aid"]["days_beyond_legal"] == 273 - config.LEGAL_MAX_WAIT_DAYS
+
+
+def test_what_if_scenarios(table):
+    pop = PopulationModel.train(table)
+    pid = table["patient_id"].iloc[0]
+    pers = PersonalModel.train(pop, table[table["patient_id"] == pid])
+    row = table[table["patient_id"] == pid].iloc[-1].to_dict()
+    row.update(activity=9.0, overexertion=3.0, sleep_tonight=7.0, sleep_tonight_deficit=0.0, tmax=20.0, temp_delta=0.0)
+    scenarios = what_if(pers, row)
+    assert scenarios, "hi hauria d'haver almenys un escenari"
+    actions = {s["action"]: s for s in scenarios}
+    # Menys activitat i més son no poden pujar el risc; dormir menys no el pot baixar
+    if "activity_less" in actions:
+        assert actions["activity_less"]["delta"] <= 0
+    if "sleep_less" in actions:
+        assert actions["sleep_less"]["delta"] >= 0
+    assert all(0 <= s["probability"] <= 1 for s in scenarios)

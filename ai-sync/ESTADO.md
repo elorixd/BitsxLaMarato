@@ -37,6 +37,16 @@ Principios: privacidad por diseño y modelos interpretables.
 - Todos los endpoints probados con TestClient (200, 404, 422, 403 y alerta clínica OK).
 - `backend/data/` está en `.gitignore`: la API regenera datos y modelo al arrancar si no existen.
 
+## Novedades parte de IA (2026-12-12, tarde)
+
+- Datos: ahora **2 años** (para que el test incluya un verano). ~37.000 registros, 19% días de fatiga alta.
+- Nueva variable planificable: **sueño de esta noche** (`sleep_tonight_deficit`). En directo se supone el sueño habitual.
+- `train.py`: AUC baseline 0,90 · poblacional 0,93 · **personal 0,96**; correlación calor aprendido vs real **0,89**.
+- **«¿Y si…?»**: la predicción devuelve `what_if`, `tips` y `assumptions`, y acepta `?sleep_tonight=&activity_today=&stress_today=` como simulador.
+- **Curva de aprendizaje** (`python -m scripts.learning_curve`): AUC dentro de cada persona 0,90 → 0,92; el salto llega tras el primer verano (aprende la sensibilidad al calor). Gráfico: `docs/img/learning_curve.png`. Endpoint `GET /model/learning-curve`.
+- Regularización personal ajustada: λ=8 (pesos), λ=4 (intercepto).
+- 6 tests pasan.
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.

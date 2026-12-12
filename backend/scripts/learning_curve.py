@@ -25,7 +25,7 @@ from app.main import weather_for
 from app.features import build_training_table
 from app.model import PersonalModel, PopulationModel, auc
 
-DAYS = [0, 3, 7, 14, 21, 30, 45, 60, 90, 120, 180, 270]
+DAYS = [0, 7, 14, 30, 60, 90, 120, 180, 270, 365, 540]
 OUT_JSON = config.DATA_DIR / "learning_curve.json"
 OUT_PNG = config.BACKEND_DIR.parent / "docs" / "img" / "learning_curve.png"
 
@@ -97,10 +97,12 @@ def plot(res: dict, path) -> None:
             va="center", fontsize=11)
     ax.text(x_end, res["baseline_auc"], f"\"Demà com avui\"  {res['baseline_auc']:.2f}", color=TEXT2,
             va="center", fontsize=11)
-    # Anotació del punt clau: amb un mes de registres
-    i30 = days.index(30)
-    ax.annotate(f"Amb 30 dies: {pers[i30]:.2f}", xy=(30, pers[i30]), xytext=(55, pers[i30] - 0.035),
-                fontsize=10, color=TEXT, arrowprops=dict(arrowstyle="-", color=TEXT2, lw=1))
+    # Anotació del punt clau: el model aprèn la sensibilitat a la calor quan ha viscut un estiu
+    # amb la persona (els registres comencen al desembre)
+    i = days.index(180)
+    ax.annotate("Després del primer estiu,\naprèn com t'afecta la calor", xy=(180, pers[i]),
+                xytext=(20, pers[i] + 0.01), fontsize=10, color=TEXT,
+                arrowprops=dict(arrowstyle="-", color=TEXT2, lw=1))
 
     ax.set_xlim(-5, days[-1] + 5)
     lo = min(res["baseline_auc"], min(pers)) - 0.03

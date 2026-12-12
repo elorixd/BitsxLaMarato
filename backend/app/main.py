@@ -7,6 +7,7 @@ Des de l'emulador d'Android, el backend és a http://10.0.2.2:8000
 from __future__ import annotations
 
 import datetime as dt
+import json
 from datetime import date, timedelta
 from functools import lru_cache
 from typing import Literal
@@ -345,6 +346,18 @@ def clinician_summary(patient_id: str, days: int = 90):
         "symptom_counts": symptoms[symptoms != ""].value_counts().to_dict(),
         "triggers": triggers(patient_id)["triggers"],
     }
+
+
+@app.get("/model/learning-curve")
+def learning_curve():
+    """Com millora l'encert amb els dies de registre (per a la gamificació i el pitch).
+
+    Es genera amb: python -m scripts.learning_curve
+    """
+    path = config.DATA_DIR / "learning_curve.json"
+    if not path.exists():
+        raise HTTPException(404, "Encara no s'ha calculat: executa python -m scripts.learning_curve")
+    return json.loads(path.read_text())
 
 
 @app.get("/research/cost-summary")

@@ -40,7 +40,7 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | GET | `/patients/{id}` | Dades bàsiques + ratxa | no |
 | POST | `/patients/{id}/logs` | Desar el registre del dia | `addLog` |
 | GET | `/patients/{id}/logs?days=30` | Historial de registres | no |
-| GET | `/patients/{id}/prediction/tomorrow` | Risc de fatiga alta demà + motius | `predictTomorrow` |
+| GET | `/patients/{id}/prediction/tomorrow` | Risc de fatiga alta demà + motius + "I si...?" (accepta paràmetres de simulador) | `predictTomorrow` (sense camps nous encara) |
 | GET | `/patients/{id}/triggers` | Desencadenants personals vs mitjana | `triggers` |
 | GET | `/patients/{id}/expenses` | Llista de despeses | no |
 | POST | `/patients/{id}/expenses` | Afegir una despesa | `addExpense` |
@@ -51,6 +51,7 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | PUT | `/patients/{id}/consent` | Desar consentiments | `setConsent` |
 | GET | `/patients/{id}/clinician-summary?days=90` | Resum per a la consulta (cal consentiment) | no |
 | GET | `/research/cost-summary` | Mètrica agregada i anònima | no |
+| GET | `/model/learning-curve` | Encert del model segons els dies de registre | no |
 
 Els números dels exemples són **il·lustratius**: depenen de les dades sintètiques i de la meteo del dia.
 
@@ -156,7 +157,19 @@ Errors: `404`.
 
 ## GET `/patients/{id}/prediction/tomorrow`
 
-El cor de l'app: risc de fatiga alta (≥ 7/10) **demà**, amb els motius. Fa servir **l'últim registre** de la persona i la **previsió meteo de demà** (Open-Meteo, Barcelona).
+El cor de l'app: risc de fatiga alta (≥ 7/10) **demà**, amb els motius. Fa servir **l'últim registre** de la persona, la **previsió meteo de demà** (Open-Meteo, Barcelona) i el **son previst per aquesta nit** (per defecte, el son habitual de la persona).
+
+### Paràmetres opcionals (simulador "I si...?")
+
+Tots són opcionals. Sense cap paràmetre, la predicció és la normal. Amb paràmetres, la persona pot **planificar el dia** movent controls a l'app:
+
+| Paràmetre | Tipus | Rang | Què simula |
+|---|---|---|---|
+| `sleep_tonight` | decimal | 0 – 14 | Hores que preveu dormir aquesta nit |
+| `activity_today` | enter | 0 – 10 | Activitat d'avui |
+| `stress_today` | enter | 0 – 10 | Estrès d'avui |
+
+Exemple: `GET /patients/P001/prediction/tomorrow?sleep_tonight=8&activity_today=4`
 
 ### Cas normal
 
@@ -175,7 +188,22 @@ El cor de l'app: risc de fatiga alta (≥ 7/10) **demà**, amb els motius. Fa se
     "protective": [
       {"factor": "overexertion", "text": "Molta activitat avui (4/10)", "effect": -0.121}
     ],
-    "personalization_days": 340
+    "tips": [
+      "Canvi brusc de temps: reserva energia i no omplis massa l'agenda.",
+      "Has dormit poc: intenta fer una migdiada curta o anar a dormir abans."
+    ],
+    "personalization_days": 340,
+    "what_if": [
+      {"action": "activity_less", "text": "Si avui limites l'activitat a un nivell moderat (5/10)", "probability": 0.31, "delta": -0.33},
+      {"action": "sleep_less", "text": "Si aquesta nit només dorms 5 hores", "probability": 0.79, "delta": 0.15},
+      {"action": "sleep_more", "text": "Si aquesta nit dorms 8 hores", "probability": 0.58, "delta": -0.06}
+    ]
+  },
+  "assumptions": {
+    "sleep_tonight": 7.5,
+    "sleep_tonight_is_usual": true,
+    "activity_today": 8.0,
+    "stress_today": 7.0
   },
   "weather_tomorrow": {
     "tmax": 21.3,
@@ -194,6 +222,10 @@ El cor de l'app: risc de fatiga alta (≥ 7/10) **demà**, amb els motius. Fa se
 - `reasons`: fins a 3 factors que **pugen** el risc respecte a un dia habitual de la persona (`effect` > 0, en log-odds). Mostreu el camp `text` tal qual.
 - `protective`: fins a 3 factors que el **baixen** (`effect` < 0). El text descriu el valor del factor (p. ex. "Molta activitat avui (4/10)" vol dir que avui l'activitat era 4, més baixa del normal per a ella, i per tant ajuda).
 - `personalization_days`: quants dies ha fet servir el model personal (0 = model poblacional pur).
+- `tips` (**nou**): consells generals d'autogestió de l'energia lligats als motius. No són consells clínics.
+- `what_if` (**nou**): fins a 3 escenaris que la persona pot **planificar** (son d'aquesta nit, activitat i estrès d'avui; mai la meteo), ordenats per impacte. `probability` = risc si fes això; `delta` = canvi respecte al risc actual (negatiu = baixa). Suggeriment a l'app: "Si aquesta nit dorms 8 hores → 58% (−6 punts)".
+- `assumptions` (**nou**): amb quins valors s'ha calculat. `sleep_tonight_is_usual = true` vol dir que s'ha suposat el son habitual (mostreu "Suposant que dorms les teves 7,5 h habituals").
+- Els factors poden incloure `sleep_tonight_deficit` ("Previsió de poc son aquesta nit (5.0 h)") quan se simula poc son.
 - `weather_tomorrow.source`: `"open-meteo"` o `"synthetic"` (sense internet).
 - `based_on_log_date` no és a `PredictionResponse` d'`Api.kt` (Gson l'ignora); afegiu-lo si el voleu mostrar.
 
@@ -211,7 +243,7 @@ Si en els **últims 2 dies** hi ha algun registre amb `new_symptom_over_24h = tr
 }
 ```
 
-Els altres camps (`date`, `weather_tomorrow`, `disclaimer`) **no hi són** → a Kotlin arriben com a `null`. La pantalla `ui/TomorrowScreen.kt` ha de comprovar primer `clinicalAlert != null`.
+Els altres camps (`date`, `weather_tomorrow`, `assumptions`, `disclaimer`) **no hi són** → a Kotlin arriben com a `null`. La pantalla `ui/TomorrowScreen.kt` ha de comprovar primer `clinicalAlert != null`.
 
 Errors: `404`; `409` si la persona no té cap registre:
 
@@ -463,3 +495,20 @@ Mètrica agregada i anònima per a polítiques públiques. Només inclou les per
 ```
 
 Si ningú amb consentiment té sol·licitud d'ajut, només retorna `{"n_people": N}`.
+
+## GET `/model/learning-curve`
+
+Com millora l'encert del model personal segons els dies de registre. Es calcula amb `python -m scripts.learning_curve` (si no s'ha executat, torna `404`). Útil per a la gamificació ("amb 6 mesos de registres, l'app t'entén millor") i per al pitch. El gràfic per a les diapositives és a `docs/img/learning_curve.png`.
+
+```json
+{
+  "days": [0, 7, 14, 30, 60, 90, 120, 180, 270, 365, 540],
+  "personal_auc": [0.901, 0.900, 0.901, 0.901, 0.903, 0.903, 0.907, 0.917, 0.921, 0.920, 0.921],
+  "personal_auc_pooled": [0.926, 0.928, 0.929, 0.928, 0.929, 0.928, 0.933, 0.949, 0.953, 0.954, 0.954],
+  "population_auc": 0.901,
+  "baseline_auc": 0.822,
+  "baseline_auc_pooled": 0.893,
+  "n_patients": 56,
+  "metric": "AUC dins de cada persona (mitjana), test = 25% final dels dies"
+}
+```

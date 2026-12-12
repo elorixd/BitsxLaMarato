@@ -32,7 +32,7 @@ Variables: temperatura màxima, mínima i mitjana (`tmax`, `tmin`, `tmean`), hum
 
 ## 3. El generador sintètic (`backend/app/synth.py`)
 
-Per defecte: **60 pacients × 365 dies** (fins ahir), llavor aleatòria 42 (`config.py`). Sortida a `backend/data/synthetic/`: `patients.csv`, `daily_logs.csv`, `expenses.csv`, `aid_applications.csv`, i també es carrega a la BD SQLite.
+Per defecte: **60 pacients × 730 dies** (2 anys fins ahir, perquè el període de test inclogui un estiu), llavor aleatòria 42 (`config.py`). Sortida a `backend/data/synthetic/`: `patients.csv`, `daily_logs.csv`, `expenses.csv`, `aid_applications.csv`, i també es carrega a la BD SQLite.
 
 ### 3.1 Pacients i paràmetres "veritables"
 
