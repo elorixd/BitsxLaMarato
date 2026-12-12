@@ -10,6 +10,8 @@ Disseny honest:
     (N = 0, 3, 7, 14, ...). N = 0 és el model poblacional (arrencada en fred).
   - Mètrica principal: AUC dins de cada persona (distingeix els SEUS dies bons
     dels dolents), mitjana entre pacients.
+  - En ús real: el son d'aquesta nit és desconegut, així que suposem el son
+    habitual de la persona segons els seus N primers dies (7 h si N = 0).
 
 Sortides:
   data/learning_curve.json   (el fa servir l'endpoint /model/learning-curve)
@@ -22,7 +24,7 @@ import pandas as pd
 
 from app import config, db
 from app.main import weather_for
-from app.features import build_training_table
+from app.features import build_training_table, with_assumed_sleep
 from app.model import PersonalModel, PopulationModel, auc
 
 DAYS = [0, 7, 14, 30, 60, 90, 120, 180, 270, 365, 540]
@@ -52,10 +54,12 @@ def evaluate(table: pd.DataFrame, seed: int = 0) -> dict:
             base_pp.append(auc(y, base))
             base_pool[0].append(y)
             base_pool[1].append(base)
-            pop_pp.append(auc(y, pop.predict(test)))
+            pop_pp.append(auc(y, pop.predict(with_assumed_sleep(test, 7.0))))
             for n in DAYS:
-                model = PersonalModel.train(pop, hist.iloc[:n])
-                s = model.predict(test)
+                known = hist.iloc[:n]
+                usual = round(float(known["sleep_hours"].tail(30).median()) * 2) / 2 if n else 7.0
+                model = PersonalModel.train(pop, known)
+                s = model.predict(with_assumed_sleep(test, usual))
                 per_patient[n].append(auc(y, s))
                 pooled[n][0].append(y)
                 pooled[n][1].append(s)
@@ -71,7 +75,7 @@ def evaluate(table: pd.DataFrame, seed: int = 0) -> dict:
         "baseline_auc": round(float(np.nanmean(base_pp)), 4),
         "baseline_auc_pooled": round(pooled_auc(base_pool), 4),
         "n_patients": len(base_pp),
-        "metric": "AUC dins de cada persona (mitjana), test = 25% final dels dies",
+        "metric": "AUC dins de cada persona (mitjana), test = 25% final dels dies, en ús real (son habitual)",
     }
 
 
@@ -118,7 +122,7 @@ def plot(res: dict, path) -> None:
     ax.spines["bottom"].set_color(GRID)
     ax.tick_params(colors=TEXT2, length=0)
     fig.text(0.01, 0.01, f"Dades sintètiques calibrades amb la literatura · {res['n_patients']} pacients · "
-             "test = 25% final dels dies de cada persona", color=TEXT2, fontsize=8)
+             "test = 25% final dels dies de cada persona · en ús real (son de la nit = l'habitual)", color=TEXT2, fontsize=8)
     fig.subplots_adjust(right=0.74, bottom=0.14)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path)

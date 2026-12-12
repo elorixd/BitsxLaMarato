@@ -166,15 +166,15 @@ def describe(feature: str, row: dict) -> str:
     """Frase curta i entenedora per a cada factor."""
     d = row.get("temp_delta", 0.0)
     return {
-        "heat": f"Calor prevista per demà: {row.get('tmax', 0):.0f} °C",
+        "heat": f"Calor prevista: {row.get('tmax', 0):.0f} °C",
         "temp_jump": f"{'Pujada' if d > 0 else 'Baixada'} brusca de {abs(d):.0f} °C",
         "cold_drop": "Arriben els primers freds",
-        "humidity": f"Humitat alta ({row.get('humidity', 0):.0f}%)",
+        "humidity": f"Humitat ({row.get('humidity', 0):.0f}%)",
         "pressure_change": f"Canvi de pressió atmosfèrica ({row.get('pressure_change', 0):+.0f} hPa)",
         "daylight": f"Hores de llum ({row.get('daylight', 0):.1f} h)",
         "sleep_deficit": f"Poc son la nit passada ({row.get('sleep_hours', 0):.1f} h)",
         "sleep_tonight_deficit": f"Previsió de poc son aquesta nit ({row.get('sleep_tonight', 0):.1f} h)",
-        "stress": f"Estrès alt avui ({row.get('stress', 0):.0f}/10)",
+        "stress": f"Estrès d'avui ({row.get('stress', 0):.0f}/10)",
         "overexertion": f"Molta activitat avui ({row.get('activity', 0):.0f}/10)",
         "fatigue_today": f"Fatiga d'avui ({row.get('fatigue_today', 0):.0f}/10)",
     }[feature]

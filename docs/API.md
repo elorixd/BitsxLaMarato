@@ -41,6 +41,7 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | POST | `/patients/{id}/logs` | Desar el registre del dia | `addLog` |
 | GET | `/patients/{id}/logs?days=30` | Historial de registres | no |
 | GET | `/patients/{id}/prediction/tomorrow` | Risc de fatiga alta demà + motius + "I si...?" (accepta paràmetres de simulador) | `predictTomorrow` (sense camps nous encara) |
+| GET | `/patients/{id}/prediction/week?days=7` | Semàfor dels propers dies per planificar (accepta `as_of` per a la demo) | no |
 | GET | `/patients/{id}/triggers` | Desencadenants personals vs mitjana | `triggers` |
 | GET | `/patients/{id}/expenses` | Llista de despeses | no |
 | POST | `/patients/{id}/expenses` | Afegir una despesa | `addExpense` |
@@ -257,6 +258,44 @@ Errors: `404`; `409` si la persona no té cap registre:
 ```json
 {"detail": "Encara no hi ha cap registre. Fes el registre d'avui per obtenir la predicció."}
 ```
+
+## GET `/patients/{id}/prediction/week?days=7`
+
+**Semàfor de la setmana** per planificar activitat i descans, amb la **previsió meteo real** dels propers dies.
+Demà es calcula amb el registre d'avui; la resta de dies, amb el **dia habitual** de la persona (mediana de l'últim any),
+de manera que les diferències entre dies vénen de la meteo.
+
+| Paràmetre | Tipus | Notes |
+|---|---|---|
+| `days` | enter 1–7 | Per defecte 7 |
+| `as_of` | data `AAAA-MM-DD` | **Mode demo**: fa com si avui fos aquesta data, amb la meteo històrica real. Bona setmana per a la demo amb P001: `as_of=2026-05-20` (comença tranquil·la i acaba amb 30 °C) o `2026-06-12` (calor). |
+
+```json
+{
+  "days": [
+    {"date": "2026-05-21", "weekday": "dijous", "probability": 0.023, "risk_level": "baix",
+     "reasons": ["Calor prevista: 25 °C", "Poc son la nit passada (5.9 h)"],
+     "weather_reasons": ["Calor prevista: 25 °C"], "tmax": 25.1, "tmin": 14.7, "based_on": "registre d'avui"},
+    {"date": "2026-05-27", "weekday": "dimecres", "probability": 0.539, "risk_level": "moderat",
+     "reasons": ["Calor prevista: 30 °C", "Humitat (48%)"], "weather_reasons": ["Calor prevista: 30 °C", "Humitat (48%)"],
+     "tmax": 29.9, "tmin": 17.3, "based_on": "dia habitual"}
+  ],
+  "best_days": ["2026-05-21", "2026-05-23"],
+  "risky_days": ["2026-05-27"],
+  "plan_message": "Compte dimecres (calor prevista: 30 °C). Reserva les activitats exigents per a dijous i dissabte.",
+  "as_of": "2026-05-20",
+  "demo_mode": true,
+  "clinical_alert": null,
+  "disclaimer": "Orientatiu. Els dies llunyans depenen de la previsió meteo, que és menys fiable."
+}
+```
+
+- Suggeriment per a l'app: una fila de 7 cercles de colors (baix/moderat/alt) amb el dia de la setmana i la temperatura,
+  i a sota `plan_message`. En tocar un dia, `reasons`.
+- Si hi ha alerta clínica: `days: []` i `clinical_alert` amb el missatge (com a `/prediction/tomorrow`).
+- `based_on`: `"registre d'avui"` (només el primer dia) o `"dia habitual"`.
+
+Errors: `404`, `409` (sense registres), `422`.
 
 ## GET `/patients/{id}/triggers`
 

@@ -141,13 +141,17 @@ def get_weather(start: date, end: date, lat: float = config.DEFAULT_LAT, lon: fl
     return df
 
 
-def tomorrow_forecast(lat: float = config.DEFAULT_LAT, lon: float = config.DEFAULT_LON) -> pd.DataFrame:
-    """Els 3 últims dies, avui i demà (per a la predicció en directe)."""
+def tomorrow_forecast(lat: float = config.DEFAULT_LAT, lon: float = config.DEFAULT_LON,
+                      days_ahead: int = 1) -> pd.DataFrame:
+    """Els 3 últims dies, avui i els propers `days_ahead` dies (previsió en directe).
+
+    days_ahead=1 -> fins demà; days_ahead=7 -> setmana sencera (Open-Meteo en dona fins a 15).
+    """
     try:
-        df = fetch_recent_and_forecast(lat, lon, past_days=3, forecast_days=2)
+        df = fetch_recent_and_forecast(lat, lon, past_days=3, forecast_days=days_ahead + 1)
         df["source"] = "open-meteo"
     except (requests.RequestException, KeyError, ValueError):
         today = date.today()
-        df = synthetic_weather(today - timedelta(days=3), today + timedelta(days=1))
+        df = synthetic_weather(today - timedelta(days=3), today + timedelta(days=days_ahead))
         df["source"] = "synthetic"
     return df

@@ -20,6 +20,7 @@ from . import config, cost, db
 from .features import build_prediction_row, build_training_table
 from .model import PersonalModel, PopulationModel, _with, explain, what_if
 from .weather import get_weather, tomorrow_forecast
+from .week import predict_week
 
 app = FastAPI(title="El meu dia amb EM — API", version="0.1.0")
 
@@ -121,6 +122,19 @@ def _records(df: pd.DataFrame) -> list[dict]:
     return df.astype(object).where(df.notna(), None).to_dict(orient="records")
 
 
+def _clinical_alert(logs: pd.DataFrame, today: date | None = None) -> dict | None:
+    """Límit clínic: un símptoma nou que dura >24 h pot ser un brot real -> no predim, derivem."""
+    today = today or date.today()
+    recent = logs[pd.to_datetime(logs["date"]).dt.date >= today - timedelta(days=2)]
+    if (recent["new_symptom_over_24h"] == 1).any():
+        return {
+            "type": "possible_brot",
+            "message": "Has indicat un símptoma nou que dura més de 24 hores. Això pot ser un brot i "
+                       "no és una cosa que l'app pugui valorar: contacta amb el teu equip d'EM.",
+        }
+    return None
+
+
 def _streak(dates: list[str], today: date) -> int:
     have = {date.fromisoformat(d) for d in dates}
     d = today if today in have else today - timedelta(days=1)
@@ -192,17 +206,9 @@ def predict_tomorrow(
     if logs.empty:
         raise HTTPException(409, "Encara no hi ha cap registre. Fes el registre d'avui per obtenir la predicció.")
 
-    # Límit clínic: un símptoma nou que dura >24 h pot ser un brot real -> no predim, derivem.
-    recent = logs[pd.to_datetime(logs["date"]).dt.date >= date.today() - timedelta(days=2)]
-    if (recent["new_symptom_over_24h"] == 1).any():
-        return {
-            "prediction": None,
-            "clinical_alert": {
-                "type": "possible_brot",
-                "message": "Has indicat un símptoma nou que dura més de 24 hores. Això pot ser un brot i "
-                           "no és una cosa que l'app pugui valorar: contacta amb el teu equip d'EM.",
-            },
-        }
+    alert = _clinical_alert(logs)
+    if alert:
+        return {"prediction": None, "clinical_alert": alert}
 
     last = logs.iloc[-1].to_dict()
     w = tomorrow_forecast().sort_values("date").reset_index(drop=True)
@@ -235,6 +241,37 @@ def predict_tomorrow(
         "clinical_alert": None,
         "disclaimer": "Orientatiu. No substitueix el criteri del teu equip clínic.",
     }
+
+
+@app.get("/patients/{patient_id}/prediction/week")
+def predict_week_endpoint(
+    patient_id: str,
+    days: int = Query(7, ge=1, le=7),
+    as_of: dt.date | None = Query(None, description="Mode demo: fes com si avui fos aquesta data "
+                                                     "(meteo històrica real), p. ex. 2026-07-10"),
+):
+    """Semàfor dels propers dies amb la previsió meteo real, per planificar la setmana.
+
+    Demà es calcula amb el registre d'avui; la resta de dies, amb el dia habitual de la persona.
+    """
+    _require_patient(patient_id)
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
+    if as_of is not None:
+        logs = logs[pd.to_datetime(logs["date"]).dt.date <= as_of]
+    if logs.empty:
+        raise HTTPException(409, "Encara no hi ha cap registre. Fes el registre d'avui per obtenir la predicció.")
+    alert = _clinical_alert(logs, today=as_of)
+    if alert:
+        return {"days": [], "clinical_alert": alert}
+    model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
+    if as_of is None:
+        weather = tomorrow_forecast(days_ahead=days)
+    else:
+        weather = get_weather(as_of - timedelta(days=3), as_of + timedelta(days=days))
+    result = predict_week(model, logs, weather, days=days, today=as_of)
+    return {**result, "as_of": (as_of or date.today()).isoformat(), "demo_mode": as_of is not None,
+            "clinical_alert": None,
+            "disclaimer": "Orientatiu. Els dies llunyans depenen de la previsió meteo, que és menys fiable."}
 
 
 @app.get("/patients/{patient_id}/triggers")

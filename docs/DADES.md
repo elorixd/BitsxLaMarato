@@ -86,7 +86,7 @@ Cada fila és **el vespre del dia t**: el que la persona ha registrat avui + la 
 | `heat` | Graus de tmax de demà **per sobre de 24 °C** | "Calor prevista per demà: 31 °C" |
 | `temp_jump` | Canvi brusc de tmax avui → demà, **més enllà de 3 °C** | "Pujada brusca de 8 °C" |
 | `cold_drop` | Baixada sobtada de demà respecte als **3 dies anteriors**, més enllà de 4 °C (primers freds) | "Arriben els primers freds" |
-| `humidity` | Humitat mitjana de demà (%) | "Humitat alta (85%)" |
+| `humidity` | Humitat mitjana de demà (%) | "Humitat (85%)" |
 | `pressure_change` | Canvi de pressió avui → demà (hPa) | "Canvi de pressió atmosfèrica (-9 hPa)" |
 | `daylight` | Hores de llum de demà | "Hores de llum (9.2 h)" |
 | `sleep_deficit` | Hores per sota de 7 h la nit passada | "Poc son (5.0 h)" |

@@ -113,3 +113,15 @@ def build_prediction_row(log_today: dict, weather_today: dict, weather_tomorrow:
     }
     row.update(personal_features(log_today))
     return row
+
+
+def with_assumed_sleep(table: pd.DataFrame, hours: float) -> pd.DataFrame:
+    """Còpia de la taula suposant que AQUESTA NIT es dorm `hours` hores.
+
+    A l'avaluació "en ús real" ho fem servir perquè l'app no sap quant dormirà
+    la persona: suposa el seu son habitual (com fa predict_tomorrow).
+    """
+    out = table.copy()
+    out["sleep_tonight"] = hours
+    out["sleep_tonight_deficit"] = max(0.0, 7.0 - hours)
+    return out

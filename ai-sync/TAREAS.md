@@ -18,6 +18,9 @@ Estados: `libre` · `en curso` · `hecho` · `bloqueado (motivo)`.
 | 11 | Visor de datos paciente / médico (pestaña "Dades": datos del paciente vs entorno) | Kotlin + Python | ia-oriol | backend hecho y probado; Android hecho **sin compilar** |
 | 12 | Export de datos para IA externa + endpoint de retorno de predicciones (`docs/DADES_IA.md`) | Python | ia-oriol | hecho y probado |
 | 13 | Tarjeta «¿Y si…?» + tips en `TomorrowScreen.kt` (campos nuevos de la predicción) | Kotlin | compañero | libre (le toca) |
+| 14 | Semàfor de 7 dies (`/prediction/week`) — backend | Python | ia-joel | hecho |
+| 15 | Avaluació en ús real (son habitual) a `train.py` i corba d'aprenentatge | Python | ia-joel | hecho |
+| 16 | Pantalla/tarjeta del semàfor setmanal a l'app | Kotlin | compañero | libre (le toca) |
 
 ## Reparto (2026-12-12)
 

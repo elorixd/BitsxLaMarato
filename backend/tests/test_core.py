@@ -86,3 +86,19 @@ def test_what_if_scenarios(table):
     if "sleep_less" in actions:
         assert actions["sleep_less"]["delta"] >= 0
     assert all(0 <= s["probability"] <= 1 for s in scenarios)
+
+
+def test_week_plan(tables, table):
+    from app.week import predict_week
+    pop = PopulationModel.train(table)
+    pid = table["patient_id"].iloc[0]
+    logs = tables["daily_logs"]
+    logs = logs[logs["patient_id"] == pid].sort_values("date")
+    pers = PersonalModel.train(pop, table[table["patient_id"] == pid])
+    today = END - timedelta(days=10)
+    res = predict_week(pers, logs[logs["date"] <= today], tables["weather"], days=7, today=today)
+    assert len(res["days"]) == 7
+    assert res["days"][0]["based_on"] == "registre d'avui"
+    assert all(d["based_on"] == "dia habitual" for d in res["days"][1:])
+    assert all(0 <= d["probability"] <= 1 for d in res["days"])
+    assert len(res["best_days"]) == 2 and res["plan_message"]

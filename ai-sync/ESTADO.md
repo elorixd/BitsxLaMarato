@@ -59,6 +59,15 @@ Principios: privacidad por diseño y modelos interpretables.
 - Android: pestaña **Dades** (`ui/DataScreen.kt`, modos Pacient / Metge, gráficos Canvas de fatiga y temperatura,
   detalle del día separando pacient vs entorn) + modelos y llamadas en `Api.kt`. **Sin compilar** (no hay JDK aquí).
 
+## Novedades parte de IA (2026-12-12, ~14:00)
+
+- **Semáforo de 7 días**: `GET /patients/{id}/prediction/week` con la previsión real de Open-Meteo y un `plan_message`
+  («Compte dimecres (calor prevista: 30 °C). Reserva les activitats exigents per a dijous i dissabte.»).
+  Modo demo `?as_of=2026-05-20` con meteo histórica.
+- **Evaluación en uso real** (sueño de esta noche = el habitual): AUC personal **0,958** (vs 0,959 con el sueño real).
+  Cifra honesta para el pitch. La curva de aprendizaje también está en uso real: 0,90 → 0,92.
+- 14 tests pasan (incluidos los de Oriol).
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.

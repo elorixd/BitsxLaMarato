@@ -7,6 +7,8 @@ inicial dels dies i provem amb el 25% final. Comparem:
   1. Baseline ingenu: "demà com avui" (fatiga d'avui)
   2. Model poblacional
   3. Model personal (poblacional + ajust a la persona)
+  4. Model personal EN ÚS REAL: a l'app no sabem quant dormirà la persona
+     aquesta nit, així que suposem el seu son habitual (és la xifra honesta)
 I comprovem si el model personal redescobreix la sensibilitat a la calor
 que vam posar al generar les dades (només possible amb dades sintètiques).
 """
@@ -14,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from app import config, db
-from app.features import FEATURES, build_training_table
+from app.features import FEATURES, build_training_table, with_assumed_sleep
 from app.main import weather_for
 from app.model import PersonalModel, PopulationModel, auc
 
@@ -28,6 +30,11 @@ def temporal_split(table: pd.DataFrame, frac: float = 0.75):
     return pd.concat(train), pd.concat(test)
 
 
+def usual_sleep(train: pd.DataFrame, pid: str) -> float:
+    """Son habitual de la persona (mediana dels últims 30 dies d'entrenament, arrodonit a 0,5 h)."""
+    return round(float(train.loc[train["patient_id"] == pid, "sleep_hours"].tail(30).median()) * 2) / 2
+
+
 def main() -> None:
     logs = db.query_df("SELECT * FROM daily_logs")
     table = build_training_table(logs, weather_for(logs))
@@ -35,7 +42,7 @@ def main() -> None:
     print(f"Files d'entrenament: {len(train)}, de test: {len(test)}, % dies dolents: {table['y'].mean():.1%}")
 
     pop = PopulationModel.train(train)
-    scores = {"baseline (demà = avui)": [], "poblacional": [], "personal": []}
+    scores = {"baseline (demà = avui)": [], "poblacional": [], "personal": [], "personal (ús real)": []}
     all_y, all_s = [], {k: [] for k in scores}
     learned_heat = {}
     for pid, g_test in test.groupby("patient_id"):
@@ -45,6 +52,7 @@ def main() -> None:
             "baseline (demà = avui)": g_test["fatigue_today"].to_numpy(float),
             "poblacional": pop.predict(g_test),
             "personal": pers.predict(g_test),
+            "personal (ús real)": pers.predict(with_assumed_sleep(g_test, usual_sleep(train, pid))),
         }
         all_y.append(g_test["y"].to_numpy())
         for k in scores:
