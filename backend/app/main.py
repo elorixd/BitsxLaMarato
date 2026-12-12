@@ -408,10 +408,13 @@ def set_consent(patient_id: str, c: ConsentIn):
 
 
 @app.get("/patients/{patient_id}/clinician-summary")
-def clinician_summary(patient_id: str, days: int = 90):
-    """Resum per a la consulta. Només si la persona ha consentit compartir-lo."""
+def clinician_summary(patient_id: str, days: int = 90, viewer: Literal["patient", "clinician"] = "clinician"):
+    """Resum per a la consulta. El metge només el veu si la persona ho ha consentit.
+
+    Transparència: la persona sempre pot veure el seu propi resum (viewer=patient), el mateix que veu el metge.
+    """
     _require_patient(patient_id)
-    if not _consent(patient_id)["share_with_clinician"]:
+    if viewer == "clinician" and not _consent(patient_id)["share_with_clinician"]:
         raise HTTPException(403, "La persona no ha donat consentiment per compartir dades amb l'equip clínic")
     since = (date.today() - timedelta(days=days)).isoformat()
     logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date >= ? ORDER BY date",

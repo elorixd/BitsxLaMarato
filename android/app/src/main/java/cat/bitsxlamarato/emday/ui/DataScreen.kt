@@ -52,6 +52,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cat.bitsxlamarato.emday.data.ApiClient
+import cat.bitsxlamarato.emday.data.ClinicalSummary
 import cat.bitsxlamarato.emday.data.ClinicianPatient
 import cat.bitsxlamarato.emday.data.TimelineDay
 import cat.bitsxlamarato.emday.data.TimelineResponse
@@ -74,10 +75,36 @@ private val SelectedBg = Color(0x14000000)
 private const val ROLE_PATIENT = "patient"
 private const val ROLE_CLINICIAN = "clinician"
 
+/**
+ * App del PACIENT, pestanya "Dades": les seves dades dia a dia i el resum per a la consulta.
+ * Transparència: és exactament el mateix que veu el seu equip clínic a l'app "EM · Equip clínic".
+ */
 @Composable
 fun DataScreen(modifier: Modifier = Modifier) {
-    var role by rememberSaveable { mutableStateOf(ROLE_PATIENT) }
-    // En mode metge: pacient obert (null = llista de pacients)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Les meves dades", style = MaterialTheme.typography.headlineSmall)
+        TransparencyNote(
+            "Aquí veus exactament el mateix que el teu equip clínic: ni més ni menys. " +
+                "Només ho veuen si ho has autoritzat a Privacitat.",
+        )
+        PatientDataView(patientId = ApiClient.patientId, viewer = ROLE_PATIENT)
+        ClinicalSummarySection(patientId = ApiClient.patientId, viewer = ROLE_PATIENT)
+    }
+}
+
+/**
+ * App de l'EQUIP CLÍNIC (variant "metge"): llista de pacients que han autoritzat compartir dades
+ * i, per a cadascun, la mateixa vista que té el pacient. Només lectura: el metge no respon enquestes
+ * ni registra res en nom del pacient.
+ */
+@Composable
+fun ClinicianScreen(modifier: Modifier = Modifier) {
     var openPatient by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(
@@ -87,34 +114,27 @@ fun DataScreen(modifier: Modifier = Modifier) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Les meves dades", style = MaterialTheme.typography.headlineSmall)
-
-        // Selector de rol. En un producte real vindria del login; aquí és per a la demo.
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = role == ROLE_PATIENT,
-                onClick = { role = ROLE_PATIENT },
-                label = { Text("Sóc pacient") },
-            )
-            FilterChip(
-                selected = role == ROLE_CLINICIAN,
-                onClick = { role = ROLE_CLINICIAN; openPatient = null },
-                label = { Text("Sóc metge/infermera") },
-            )
-        }
-
-        if (role == ROLE_PATIENT) {
-            PatientDataView(patientId = ApiClient.patientId, viewer = ROLE_PATIENT)
+        val pid = openPatient
+        if (pid == null) {
+            Text("Els meus pacients", style = MaterialTheme.typography.headlineSmall)
+            ClinicianPatientList(onOpen = { openPatient = it })
         } else {
-            val pid = openPatient
-            if (pid == null) {
-                ClinicianPatientList(onOpen = { openPatient = it })
-            } else {
-                TextButton(onClick = { openPatient = null }) { Text("← Tots els pacients") }
-                Text("Pacient $pid", style = MaterialTheme.typography.titleLarge)
-                PatientDataView(patientId = pid, viewer = ROLE_CLINICIAN)
-            }
+            TextButton(onClick = { openPatient = null }) { Text("← Tots els pacients") }
+            Text("Pacient $pid", style = MaterialTheme.typography.headlineSmall)
+            TransparencyNote("El pacient veu exactament aquestes mateixes dades a la seva app.")
+            PatientDataView(patientId = pid, viewer = ROLE_CLINICIAN)
+            ClinicalSummarySection(patientId = pid, viewer = ROLE_CLINICIAN)
         }
+    }
+}
+
+@Composable
+private fun TransparencyNote(text: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    ) {
+        Text("🤝 $text", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -515,6 +535,153 @@ private fun ClinicianPatientRow(p: ClinicianPatient, onClick: () -> Unit) {
             p.lastLog?.let { Text("Últim registre: ${longDate(it)}", style = MaterialTheme.typography.bodySmall, color = AxisText) }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Resum per a la consulta: el MATEIX per al pacient i per al metge (transparència)
+// ---------------------------------------------------------------------------
+
+private const val SUMMARY_DAYS = 90
+
+@Composable
+private fun ClinicalSummarySection(patientId: String, viewer: String) {
+    var summary by remember { mutableStateOf<ClinicalSummary?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(patientId, viewer, reloadKey) {
+        error = null
+        try {
+            summary = ApiClient.api.clinicalSummary(patientId, SUMMARY_DAYS, viewer)
+        } catch (e: HttpException) {
+            error = if (e.code() == 403) {
+                "Sense consentiment per compartir les dades amb l'equip clínic."
+            } else {
+                "Error del servidor (${e.code()})."
+            }
+        } catch (e: Exception) {
+            error = "No s'ha pogut carregar el resum.\n(${e.message})"
+        }
+    }
+
+    HorizontalDivider(Modifier.padding(top = 8.dp))
+    Text("Resum per a la consulta · últims $SUMMARY_DAYS dies", style = MaterialTheme.typography.titleLarge)
+
+    val s = summary
+    when {
+        error != null -> {
+            Text(error ?: "", color = MaterialTheme.colorScheme.error)
+            Button(onClick = { reloadKey++ }) { Text("Tornar-ho a provar") }
+        }
+        s == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        else -> {
+            SummaryOverviewCard(s)
+            WeeklyCard(s)
+            SymptomsCard(s)
+            TriggersCard(s)
+            PerceivedCard(s)
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SummaryOverviewCard(s: ClinicalSummary) {
+    SectionCard("Visió general") {
+        SummaryRow("Dies registrats", "${s.nLogs} de ${s.periodDays} (${s.adherencePct.roundToInt()} %)")
+        SummaryRow("Dies amb fatiga alta", "${s.highFatigueDays}")
+        val a = s.accuracy
+        if (a != null && (a.nDays ?: 0) > 0) {
+            SummaryRow("Encert de l'app (últims 30 dies)", "${a.hits ?: 0} de ${a.nDays} dies")
+            if ((a.badDays ?: 0) > 0) {
+                SummaryRow("Dies dolents avisats amb antelació", "${a.badDaysAnticipated ?: 0} de ${a.badDays}")
+            }
+        }
+    }
+}
+
+/** Evolució setmanal (mitjanes), les últimes 8 setmanes. */
+@Composable
+private fun WeeklyCard(s: ClinicalSummary) {
+    if (s.weekly.isEmpty()) return
+    SectionCard("Evolució setmanal (mitjanes)") {
+        Row(Modifier.fillMaxWidth()) {
+            listOf("Setmana", "Fatiga", "Son", "Estrès", "Activ.").forEachIndexed { i, h ->
+                Text(
+                    h,
+                    modifier = Modifier.weight(if (i == 0) 1.6f else 1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AxisText,
+                )
+            }
+        }
+        s.weekly.takeLast(8).forEach { w ->
+            Row(Modifier.fillMaxWidth()) {
+                Text(shortDate(w.week.take(10)), modifier = Modifier.weight(1.6f), style = MaterialTheme.typography.bodySmall)
+                listOf(w.fatigue, w.sleepHours, w.stress, w.activity).forEach { v ->
+                    Text(v?.let { fmt1(it) } ?: "–", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        Text("Fatiga, estrès i activitat de 0 a 10 · son en hores", style = MaterialTheme.typography.bodySmall, color = AxisText)
+    }
+}
+
+@Composable
+private fun SymptomsCard(s: ClinicalSummary) {
+    SectionCard("Símptomes registrats") {
+        if (s.symptomCounts.isEmpty()) {
+            Text("Cap símptoma registrat en aquest període.", style = MaterialTheme.typography.bodyMedium)
+        }
+        s.symptomCounts.entries.sortedByDescending { it.value }.forEach { (k, n) ->
+            SummaryRow(symptomLabel(k).replaceFirstChar { it.uppercase() }, if (n == 1) "1 dia" else "$n dies")
+        }
+    }
+}
+
+@Composable
+private fun TriggersCard(s: ClinicalSummary) {
+    val relevant = s.triggers.filter { t -> t.riskChangePts?.let { it > 1.0 } ?: (t.oddsMultiplier > 1.05) }
+    SectionCard("Desencadenants (segons les dades)") {
+        if (relevant.isEmpty()) {
+            Text("Encara no hi ha cap desencadenant clar.", style = MaterialTheme.typography.bodyMedium)
+        }
+        relevant.forEach { t -> Text("• ${t.text ?: t.label}", style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+/** El que la persona creu que l'afecta, comparat amb el que diuen les dades. */
+@Composable
+private fun PerceivedCard(s: ClinicalSummary) {
+    val p = s.perceivedVsModel ?: return
+    if (p.items.isEmpty() && p.insights.isEmpty()) return
+    SectionCard("El que nota el pacient vs el que diuen les dades") {
+        p.insights.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+        if (p.items.isNotEmpty()) Spacer(Modifier.height(4.dp))
+        p.items.forEach { i ->
+            val pct = i.perceivedPct?.let { "marcat el ${it.roundToInt()} % dels dies dolents" } ?: "sense marques"
+            SummaryRow(i.label, "$pct · ${agreementLabel(i.agreement)}")
+        }
+    }
+}
+
+private fun agreementLabel(a: String?): String = when (a) {
+    "coincideix" -> "coincideix"
+    "infravalorat" -> "afecta més del que es nota"
+    "sobrevalorat" -> "afecta menys del que es nota"
+    "poc_rellevant" -> "poc rellevant"
+    else -> "–"
 }
 
 // ---------------------------------------------------------------------------

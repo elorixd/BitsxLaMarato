@@ -50,7 +50,7 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | GET | `/patients/{id}/hidden-cost` | Cost ocult abans de l'ajut | `hiddenCost` |
 | GET | `/patients/{id}/consent` | Llegir consentiments | `getConsent` |
 | PUT | `/patients/{id}/consent` | Desar consentiments | `setConsent` |
-| GET | `/patients/{id}/clinician-summary?days=90` | Resum per a la consulta (cal consentiment) | no |
+| GET | `/patients/{id}/clinician-summary?days=90&viewer=clinician` | Resum per a la consulta (el metge necessita consentiment; el pacient sempre el veu amb `viewer=patient`) | `clinicalSummary` |
 | GET | `/research/cost-summary` | Mètrica agregada i anònima | no |
 | GET | `/patients/{id}/accuracy?days=30` | Com encerta l'app amb la persona (prediccions vs com s'ha sentit) | no |
 | GET | `/patients/{id}/perceived-triggers` | El que la persona creu que l'afecta vs el que diuen les dades | no |
@@ -577,7 +577,11 @@ Errors: `404`, `422`.
 
 ## GET `/patients/{id}/clinician-summary?days=90`
 
-Resum per portar a la consulta. **Només funciona si `share_with_clinician` és `true`.**
+Resum per portar a la consulta. Per al metge, **només funciona si `share_with_clinician` és `true`**.
+
+**Transparència pacient ↔ metge:** paràmetre `viewer` (`clinician` per defecte).
+- `viewer=clinician` (app de l'equip clínic): `403` si la persona no ha consentit `share_with_clinician`.
+- `viewer=patient` (app del pacient): sempre `200`. La persona veu **exactament el mateix** resum que el metge.
 
 ```json
 {

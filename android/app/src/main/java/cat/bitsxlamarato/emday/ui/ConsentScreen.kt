@@ -108,7 +108,7 @@ fun ConsentScreen(modifier: Modifier = Modifier) {
                 )
                 ConsentRow(
                     title = "Compartir amb el meu equip clínic",
-                    explanation = "El teu neuròleg o infermera poden veure els teus registres.",
+                    explanation = "El teu equip clínic veurà a la seva app exactament el mateix que tu a la pestanya Dades, ni més ni menys.",
                     checked = current.shareWithClinician,
                     onCheckedChange = { save(current.copy(shareWithClinician = it)) },
                 )

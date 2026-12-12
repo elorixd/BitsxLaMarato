@@ -16,12 +16,14 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import cat.bitsxlamarato.emday.ui.ClinicianScreen
 import cat.bitsxlamarato.emday.ui.ConsentScreen
 import cat.bitsxlamarato.emday.ui.CostScreen
 import cat.bitsxlamarato.emday.ui.DataScreen
@@ -43,31 +45,42 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                var selected by rememberSaveable { mutableIntStateOf(0) }
-                Scaffold(
-                    bottomBar = {
-                        NavigationBar {
-                            tabs.forEachIndexed { i, tab ->
-                                NavigationBarItem(
-                                    selected = selected == i,
-                                    onClick = { selected = i },
-                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label) },
-                                )
-                            }
-                        }
-                    },
-                ) { padding ->
-                    val modifier = Modifier.padding(padding)
-                    when (selected) {
-                        0 -> LogScreen(modifier, onSaved = { selected = 1 })
-                        1 -> TomorrowScreen(modifier)
-                        2 -> DataScreen(modifier)
-                        3 -> CostScreen(modifier)
-                        else -> ConsentScreen(modifier)
-                    }
+                if (BuildConfig.ROLE == "clinician") {
+                    // App de l'equip clínic (variant "metge"): només consulta, sense registres ni enquestes.
+                    Scaffold { padding -> ClinicianScreen(Modifier.padding(padding)) }
+                } else {
+                    PatientApp()
                 }
             }
+        }
+    }
+}
+
+/** App del pacient: 5 pestanyes. */
+@Composable
+private fun PatientApp() {
+    var selected by rememberSaveable { mutableIntStateOf(0) }
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                tabs.forEachIndexed { i, tab ->
+                    NavigationBarItem(
+                        selected = selected == i,
+                        onClick = { selected = i },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        val modifier = Modifier.padding(padding)
+        when (selected) {
+            0 -> LogScreen(modifier, onSaved = { selected = 1 })
+            1 -> TomorrowScreen(modifier)
+            2 -> DataScreen(modifier)
+            3 -> CostScreen(modifier)
+            else -> ConsentScreen(modifier)
         }
     }
 }

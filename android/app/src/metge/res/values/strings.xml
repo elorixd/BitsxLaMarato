@@ -1,0 +1,4 @@
+<resources>
+    <!-- Nom de l'app de l'equip clínic (substitueix el de src/main) -->
+    <string name="app_name">EM · Equip clínic</string>
+</resources>

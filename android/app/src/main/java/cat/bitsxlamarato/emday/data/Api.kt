@@ -184,6 +184,51 @@ data class TimelineResponse(
     val days: List<TimelineDay>,
 )
 
+// --- Resum per a la consulta (GET /patients/{id}/clinician-summary). El pacient i el metge veuen el MATEIX ---
+
+data class WeeklyAverage(
+    val week: String,
+    val fatigue: Double?,
+    @SerializedName("sleep_hours") val sleepHours: Double?,
+    val stress: Double?,
+    val activity: Double?,
+)
+
+data class PerceivedItem(
+    val trigger: String,
+    val label: String,
+    @SerializedName("perceived_pct") val perceivedPct: Double?,
+    @SerializedName("risk_usual") val riskUsual: Double?,
+    @SerializedName("risk_with_change") val riskWithChange: Double?,
+    val agreement: String?,   // coincideix | infravalorat | sobrevalorat | poc_rellevant ...
+)
+
+data class PerceivedVsModel(
+    @SerializedName("n_bad_days") val nBadDays: Int? = null,
+    val items: List<PerceivedItem> = emptyList(),
+    val insights: List<String> = emptyList(),
+)
+
+data class AccuracySummary(
+    @SerializedName("n_days") val nDays: Int? = null,
+    val hits: Int? = null,
+    @SerializedName("hit_rate") val hitRate: Double? = null,
+    @SerializedName("bad_days") val badDays: Int? = null,
+    @SerializedName("bad_days_anticipated") val badDaysAnticipated: Int? = null,
+)
+
+data class ClinicalSummary(
+    @SerializedName("period_days") val periodDays: Int,
+    @SerializedName("n_logs") val nLogs: Int,
+    @SerializedName("adherence_pct") val adherencePct: Double,
+    @SerializedName("high_fatigue_days") val highFatigueDays: Int,
+    val weekly: List<WeeklyAverage> = emptyList(),
+    @SerializedName("symptom_counts") val symptomCounts: Map<String, Int> = emptyMap(),
+    val triggers: List<Trigger> = emptyList(),
+    @SerializedName("perceived_vs_model") val perceivedVsModel: PerceivedVsModel? = null,
+    val accuracy: AccuracySummary? = null,
+)
+
 data class ClinicianPatient(
     @SerializedName("patient_id") val patientId: String,
     val sex: String?,
@@ -235,6 +280,14 @@ interface EmApi {
 
     @GET("clinician/patients")
     suspend fun clinicianPatients(): List<ClinicianPatient>
+
+    /** viewer = "patient" (sempre permès: és el seu resum) o "clinician" (cal consentiment, si no 403). */
+    @GET("patients/{id}/clinician-summary")
+    suspend fun clinicalSummary(
+        @Path("id") id: String,
+        @Query("days") days: Int,
+        @Query("viewer") viewer: String,
+    ): ClinicalSummary
 }
 
 object ApiClient {

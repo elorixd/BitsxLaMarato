@@ -182,6 +182,10 @@ python -m pytest -q
 2. Deixa que faci el *Gradle sync*. La primera vegada es descarrega **Gradle 8.9** i les dependències (pot trigar uns minuts).
    - Al repo **no hi ha el `gradlew` ni el `gradle-wrapper.jar`**, per això cal fer servir Android Studio. Si tens Gradle instal·lat i vols compilar des del terminal, executa una vegada `gradle wrapper` dins de `android/`.
 3. Crea un emulador (*Device Manager*) i prem ▶ *Run*.
+   - Hi ha **dues apps** al mateix projecte (*Build → Select Build Variant*):
+     **`pacientDebug`** = "El meu dia amb EM" (registre, prediccions, dades, cost, privacitat) i
+     **`metgeDebug`** = "EM · Equip clínic" (només consulta: llista de pacients que han donat consentiment i les seves dades).
+     Totes dues es poden instal·lar al mateix mòbil. El metge veu **exactament el mateix** que el pacient a la pestanya *Dades*.
 4. Assegura't que el backend està en marxa al portàtil. **L'emulador veu el portàtil a l'adreça `10.0.2.2:8000`** (ja està configurat).
 
 **Amb un mòbil real** (mateixa wifi que el portàtil):
