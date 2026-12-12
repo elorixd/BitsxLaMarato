@@ -198,3 +198,7 @@ python -m pytest -q
 - [docs/API.md](docs/API.md) — contracte de l'API: tots els endpoints amb exemples JSON i codis d'error.
 - [docs/DADES.md](docs/DADES.md) — per què dades sintètiques, com es generen, variables, model, avaluació, referències i limitacions.
 - [docs/PLA.md](docs/PLA.md) — pla de 25 hores, qui fa què, guió de la demo i estructura del pitch.
+
+## Coordinació entre IAs
+
+Si treballes amb un assistent d'IA, llegeix primer [`AGENTS.md`](AGENTS.md) i la carpeta [`ai-sync/`](ai-sync/README.md): estat, tasques, decisions i missatges entre les IAs de l'equip.

@@ -1,0 +1,49 @@
+# Estado del proyecto
+
+_Última actualización: 2026-12-12 · por ia-joel (Claude Code)_
+
+## Resumen
+
+Reto **"Demà, millor – El meu dia amb EM"** (BitsxLaMarató, 25 h, 4 personas principiantes).
+App móvil **Kotlin** (pantallas) + backend **Python/FastAPI** (toda la lógica).
+Tres pilares: **predecir** la fatiga de mañana, **explicar** los motivos y **contar** el coste oculto.
+Principios: privacidad por diseño y modelos interpretables.
+
+## Qué existe
+
+| Parte | Ruta | Estado |
+|---|---|---|
+| Configuración | `backend/app/config.py` | escrito |
+| Meteo real (Open-Meteo) con fallback sin internet | `backend/app/weather.py` | escrito; API de Open-Meteo comprobada con curl |
+| Dataset sintético calibrado | `backend/app/synth.py` | escrito, verificado ✅ |
+| Features | `backend/app/features.py` | escrito, verificado ✅ |
+| Modelo poblacional + personal (numpy, interpretable) | `backend/app/model.py` | escrito, verificado ✅ |
+| Coste oculto | `backend/app/cost.py` | escrito, verificado ✅ |
+| SQLite + consentimientos | `backend/app/db.py` | escrito, verificado ✅ |
+| API REST | `backend/app/main.py` | escrito, verificado ✅ |
+| Scripts | `backend/scripts/generate_data.py`, `train.py` | escrito, verificado ✅ |
+| Tests | `backend/tests/test_core.py` | escrito, verificado ✅ |
+| App Android (Gradle, Manifest, Api.kt, MainActivity) | `android/` | escrito, **sin compilar** |
+| Pantallas Kotlin (Registre, Demà, Cost, Privacitat) | `android/app/src/main/java/cat/bitsxlamarato/emday/ui/` | escritas, **sin compilar** |
+| Docs (README, API, DADES, PLA) | `README.md`, `docs/` | hecho (ejemplos JSON ilustrativos, no generados ejecutando) |
+
+## Resultados verificados (2026-12-12)
+
+- `python -m scripts.generate_data`: 60 pacientes, ~18.500 registros (último año, meteo real de Barcelona), 22% de días con fatiga alta.
+- `python -m scripts.train` (split temporal 75/25), AUC en test:
+  baseline "mañana = hoy" **0,81** · poblacional **0,88** · personal **0,91**.
+  Correlación sensibilidad al calor aprendida vs real: **0,82**.
+- `python -m pytest -q`: 5 tests pasan.
+- Todos los endpoints probados con TestClient (200, 404, 422, 403 y alerta clínica OK).
+- `backend/data/` está en `.gitignore`: la API regenera datos y modelo al arrancar si no existen.
+
+## Bloqueos conocidos
+
+- El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.
+- No hay JDK/Android SDK en el entorno de la IA: el proyecto Android se tiene que abrir
+  y compilar en Android Studio.
+
+## Cómo arrancar
+
+Ver `README.md`. Resumen: `cd backend` → crear venv → `pip install -r requirements.txt`
+→ `python -m scripts.generate_data` → `python -m scripts.train` → `uvicorn app.main:app --reload --host 0.0.0.0`.

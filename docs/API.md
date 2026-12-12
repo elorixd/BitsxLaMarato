@@ -1,0 +1,465 @@
+# Contracte de l'API
+
+Aquest document és el **contracte** entre el backend (Python, `backend/app/main.py`) i l'app (Kotlin, `android/.../data/Api.kt`). Si canvieu un camp en un costat, **canvieu-lo també a l'altre i en aquest fitxer**.
+
+- **URL base (des del portàtil):** `http://localhost:8000`
+- **URL base (des de l'emulador d'Android):** `http://10.0.2.2:8000/` (és `BuildConfig.API_BASE_URL`)
+- **Documentació interactiva (Swagger):** http://localhost:8000/docs — hi podeu provar tots els endpoints.
+- **Pacient de demo:** `P001` (és `BuildConfig.PATIENT_ID`). Els pacients sintètics van de `P001` a `P060`.
+- **Format:** JSON. Les dates són text `"AAAA-MM-DD"`. Els noms dels camps són en `snake_case` (a Kotlin es mapegen amb `@SerializedName`).
+
+## Convencions generals
+
+| Codi | Quan |
+|---|---|
+| `200` | Tot bé. |
+| `404` | El pacient no existeix: `{"detail": "Pacient P999 no trobat"}` (a **tots** els endpoints `/patients/{id}/...`). |
+| `409` | Predicció demanada sense cap registre diari. |
+| `403` | Resum clínic demanat sense consentiment per compartir amb l'equip clínic. |
+| `422` | Dades d'entrada invàlides (FastAPI/Pydantic): camp que falta, valor fora de rang (p. ex. `fatigue: 11`), categoria desconeguda, data mal escrita... També en una despesa sense import. |
+
+Els errors sempre tenen la forma `{"detail": ...}`. En un `422` de validació, `detail` és una llista:
+
+```json
+{
+  "detail": [
+    {"type": "less_than_equal", "loc": ["body", "fatigue"], "msg": "Input should be less than or equal to 10", "input": 11}
+  ]
+}
+```
+
+En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar l'import"}`.
+
+> Consell Kotlin: amb Retrofit + `suspend`, un codi que no és 2xx llança `retrofit2.HttpException`. Captureu-la (`try/catch`) i mireu `e.code()` per mostrar un missatge amable (sobretot el `409` a la pantalla Demà).
+
+## Resum d'endpoints
+
+| Mètode | Ruta | Per a què | A `Api.kt`? |
+|---|---|---|---|
+| GET | `/health` | Comprovar que el backend respon | no |
+| GET | `/patients/{id}` | Dades bàsiques + ratxa | no |
+| POST | `/patients/{id}/logs` | Desar el registre del dia | `addLog` |
+| GET | `/patients/{id}/logs?days=30` | Historial de registres | no |
+| GET | `/patients/{id}/prediction/tomorrow` | Risc de fatiga alta demà + motius | `predictTomorrow` |
+| GET | `/patients/{id}/triggers` | Desencadenants personals vs mitjana | `triggers` |
+| GET | `/patients/{id}/expenses` | Llista de despeses | no |
+| POST | `/patients/{id}/expenses` | Afegir una despesa | `addExpense` |
+| GET | `/patients/{id}/aid` | Sol·licituds d'ajut | no |
+| POST | `/patients/{id}/aid` | Afegir una sol·licitud d'ajut | no |
+| GET | `/patients/{id}/hidden-cost` | Cost ocult abans de l'ajut | `hiddenCost` |
+| GET | `/patients/{id}/consent` | Llegir consentiments | `getConsent` |
+| PUT | `/patients/{id}/consent` | Desar consentiments | `setConsent` |
+| GET | `/patients/{id}/clinician-summary?days=90` | Resum per a la consulta (cal consentiment) | no |
+| GET | `/research/cost-summary` | Mètrica agregada i anònima | no |
+
+Els números dels exemples són **il·lustratius**: depenen de les dades sintètiques i de la meteo del dia.
+
+---
+
+## GET `/health`
+
+Resposta:
+
+```json
+{"status": "ok"}
+```
+
+## GET `/patients/{id}`
+
+Resposta:
+
+```json
+{
+  "patient_id": "P001",
+  "sex": "F",
+  "age": 38,
+  "edss": 2.0,
+  "latitude": 41.39,
+  "longitude": 2.17,
+  "n_logs": 347,
+  "streak_days": 5
+}
+```
+
+- `streak_days`: dies seguits amb registre fins avui (o fins ahir, si avui encara no s'ha registrat).
+
+Errors: `404`.
+
+## POST `/patients/{id}/logs`
+
+Desa el registre diari (l'objectiu és fer-lo en **menys de 30 segons**). Si ja hi ha un registre aquell dia, **el substitueix**.
+
+Cos de la petició:
+
+```json
+{
+  "fatigue": 6,
+  "sleep_hours": 5.5,
+  "stress": 7,
+  "activity": 4,
+  "symptoms": ["formigueig"],
+  "new_symptom_over_24h": false,
+  "date": "2026-12-12"
+}
+```
+
+| Camp | Tipus | Obligatori | Rang / notes |
+|---|---|---|---|
+| `fatigue` | enter | sí | 0 (gens) – 10 (extrema) |
+| `sleep_hours` | decimal | sí | 0 – 14 |
+| `stress` | enter | sí | 0 – 10 |
+| `activity` | enter | sí | 0 – 10 |
+| `symptoms` | llista de text | no (defecte `[]`) | Valors suggerits: `visio_borrosa`, `formigueig`, `debilitat`, `simptoma_nou` |
+| `new_symptom_over_24h` | booleà | no (defecte `false`) | `true` = símptoma nou que dura >24 h → la predicció es bloqueja i es mostra alerta clínica |
+| `date` | text `AAAA-MM-DD` | no (defecte avui) | A Kotlin, deixeu-lo a `null` i el posa el servidor |
+
+Resposta:
+
+```json
+{
+  "saved": true,
+  "streak_days": 6,
+  "total_logs": 348,
+  "model_personalization_pct": 100,
+  "message": "Gràcies! Cada registre fa que la predicció s'assembli més a tu."
+}
+```
+
+- `model_personalization_pct` = `min(100, round(100 * total_logs / 60))`. És la "barra de progrés" de la gamificació: amb 60 registres el model ja és "teu" al 100%.
+
+Errors: `404`, `422`.
+
+## GET `/patients/{id}/logs?days=30`
+
+Registres dels últims `days` dies (per defecte 30), ordenats per data.
+
+Resposta:
+
+```json
+[
+  {
+    "patient_id": "P001",
+    "date": "2026-12-11",
+    "fatigue": 5,
+    "sleep_hours": 6.8,
+    "stress": 4,
+    "activity": 6,
+    "symptoms": "",
+    "new_symptom_over_24h": 0
+  }
+]
+```
+
+Compte: aquí `symptoms` torna com a **text separat per comes** (`"formigueig,debilitat"`) i `new_symptom_over_24h` com a `0/1`, tal com es guarden a SQLite.
+
+Errors: `404`.
+
+## GET `/patients/{id}/prediction/tomorrow`
+
+El cor de l'app: risc de fatiga alta (≥ 7/10) **demà**, amb els motius. Fa servir **l'últim registre** de la persona i la **previsió meteo de demà** (Open-Meteo, Barcelona).
+
+### Cas normal
+
+```json
+{
+  "date": "2026-12-13",
+  "based_on_log_date": "2026-12-12",
+  "prediction": {
+    "probability": 0.64,
+    "risk_level": "alt",
+    "reasons": [
+      {"factor": "temp_jump", "text": "Pujada brusca de 8 °C", "effect": 0.512},
+      {"factor": "sleep_deficit", "text": "Poc son (5.5 h)", "effect": 0.430},
+      {"factor": "stress", "text": "Estrès alt avui (7/10)", "effect": 0.188}
+    ],
+    "protective": [
+      {"factor": "overexertion", "text": "Molta activitat avui (4/10)", "effect": -0.121}
+    ],
+    "personalization_days": 340
+  },
+  "weather_tomorrow": {
+    "tmax": 21.3,
+    "tmin": 12.0,
+    "humidity": 71.0,
+    "pressure": 1009.4,
+    "daylight_h": 9.3,
+    "source": "open-meteo"
+  },
+  "clinical_alert": null,
+  "disclaimer": "Orientatiu. No substitueix el criteri del teu equip clínic."
+}
+```
+
+- `probability`: 0–1. `risk_level`: `"baix"` (< 0.30), `"moderat"` (0.30–0.60), `"alt"` (≥ 0.60).
+- `reasons`: fins a 3 factors que **pugen** el risc respecte a un dia habitual de la persona (`effect` > 0, en log-odds). Mostreu el camp `text` tal qual.
+- `protective`: fins a 3 factors que el **baixen** (`effect` < 0). El text descriu el valor del factor (p. ex. "Molta activitat avui (4/10)" vol dir que avui l'activitat era 4, més baixa del normal per a ella, i per tant ajuda).
+- `personalization_days`: quants dies ha fet servir el model personal (0 = model poblacional pur).
+- `weather_tomorrow.source`: `"open-meteo"` o `"synthetic"` (sense internet).
+- `based_on_log_date` no és a `PredictionResponse` d'`Api.kt` (Gson l'ignora); afegiu-lo si el voleu mostrar.
+
+### Cas d'alerta clínica (possible brot)
+
+Si en els **últims 2 dies** hi ha algun registre amb `new_symptom_over_24h = true`, **no es prediu**:
+
+```json
+{
+  "prediction": null,
+  "clinical_alert": {
+    "type": "possible_brot",
+    "message": "Has indicat un símptoma nou que dura més de 24 hores. Això pot ser un brot i no és una cosa que l'app pugui valorar: contacta amb el teu equip d'EM."
+  }
+}
+```
+
+Els altres camps (`date`, `weather_tomorrow`, `disclaimer`) **no hi són** → a Kotlin arriben com a `null`. La pantalla `ui/TomorrowScreen.kt` ha de comprovar primer `clinicalAlert != null`.
+
+Errors: `404`; `409` si la persona no té cap registre:
+
+```json
+{"detail": "Encara no hi ha cap registre. Fes el registre d'avui per obtenir la predicció."}
+```
+
+## GET `/patients/{id}/triggers`
+
+Els desencadenants personals: quant multiplica el risc (les *odds*) un canvi típic de cada factor, per a aquesta persona i per a la mitjana. Ordenat de més a menys important per a la persona.
+
+Resposta:
+
+```json
+{
+  "personalization_days": 340,
+  "triggers": [
+    {"factor": "heat", "label": "Fer 4 °C més de calor (per sobre de 24 °C)", "odds_multiplier": 3.1, "population_odds_multiplier": 1.9},
+    {"factor": "sleep_deficit", "label": "Dormir 2 hores menys", "odds_multiplier": 2.2, "population_odds_multiplier": 1.7},
+    {"factor": "temp_jump", "label": "Un canvi brusc de temperatura d'un dia per l'altre", "odds_multiplier": 1.6, "population_odds_multiplier": 1.5},
+    {"factor": "stress", "label": "Un dia més estressant (+3 punts)", "odds_multiplier": 1.5, "population_odds_multiplier": 1.5},
+    {"factor": "overexertion", "label": "Un dia de molta activitat", "odds_multiplier": 1.4, "population_odds_multiplier": 1.5},
+    {"factor": "cold_drop", "label": "Una baixada sobtada de temperatura (primers freds)", "odds_multiplier": 1.2, "population_odds_multiplier": 1.2},
+    {"factor": "pressure_change", "label": "Una baixada de pressió atmosfèrica", "odds_multiplier": 1.0, "population_odds_multiplier": 1.0},
+    {"factor": "humidity", "label": "Més humitat (+20%)", "odds_multiplier": 1.0, "population_odds_multiplier": 1.0}
+  ]
+}
+```
+
+Com mostrar-ho: "Fer 4 °C més de calor **multiplica per 3,1** el teu risc (la mitjana: ×1,9)". Un valor < 1 vol dir que aquell factor no l'afecta (o fins i tot la protegeix).
+
+Errors: `404`.
+
+## GET `/patients/{id}/expenses`
+
+Llista de despeses, de la més recent a la més antiga.
+
+```json
+[
+  {"id": 812, "patient_id": "P001", "date": "2026-12-07", "category": "cures_informals", "amount_eur": 64.0, "hours": 6.4, "description": "Hores de cura d'un familiar"},
+  {"id": 811, "patient_id": "P001", "date": "2026-12-07", "category": "fisioterapia", "amount_eur": 48.5, "hours": null, "description": "Sessió de fisioteràpia"}
+]
+```
+
+Errors: `404`.
+
+## POST `/patients/{id}/expenses`
+
+Cos de la petició:
+
+```json
+{
+  "category": "fisioterapia",
+  "amount_eur": 45.0,
+  "description": "Sessió setmanal",
+  "date": "2026-12-12"
+}
+```
+
+O bé, per a cures informals, només les hores (el servidor les valora a **10 €/h**):
+
+```json
+{"category": "cures_informals", "hours": 3}
+```
+
+| Camp | Tipus | Obligatori | Notes |
+|---|---|---|---|
+| `category` | text | sí | `fisioterapia`, `desplacaments`, `adaptacions`, `material`, `cures_informals`, `altres` |
+| `amount_eur` | decimal ≥ 0 | sí, excepte `cures_informals` amb `hours` | |
+| `hours` | decimal ≥ 0 | no | Només té sentit per a `cures_informals` |
+| `description` | text | no | |
+| `date` | `AAAA-MM-DD` | no (defecte avui) | |
+
+Resposta:
+
+```json
+{"id": 913, "amount_eur": 30.0}
+```
+
+Errors: `404`; `422` si la categoria no és vàlida, o `{"detail": "Cal indicar l'import"}` / `{"detail": "Per a cures informals cal indicar hores o import"}`.
+
+## GET `/patients/{id}/aid`
+
+```json
+[
+  {"id": 1, "patient_id": "P001", "aid_type": "discapacitat", "request_date": "2026-02-03", "resolution_date": null, "monthly_amount_eur": null}
+]
+```
+
+`resolution_date: null` = encara en espera.
+
+Errors: `404`.
+
+## POST `/patients/{id}/aid`
+
+Cos de la petició:
+
+```json
+{
+  "aid_type": "dependencia",
+  "request_date": "2026-03-01",
+  "resolution_date": null,
+  "monthly_amount_eur": null
+}
+```
+
+- `aid_type`: `dependencia` (defecte), `discapacitat` o `altres`.
+- `request_date` obligatori. Els altres, opcionals.
+- El càlcul del cost ocult fa servir la sol·licitud amb la `request_date` **més recent**.
+
+Resposta:
+
+```json
+{"id": 61}
+```
+
+Errors: `404`, `422`.
+
+## GET `/patients/{id}/hidden-cost`
+
+La xifra del pilar **Comptar**: quant ha pagat la família de la seva butxaca abans que arribi l'ajut.
+
+```json
+{
+  "total_eur": 6234.5,
+  "by_category": {
+    "cures_informals": 2890.0,
+    "desplacaments": 512.3,
+    "fisioterapia": 2150.2,
+    "material": 682.0
+  },
+  "informal_care_hours": 289.0,
+  "informal_care_eur_per_hour": 10.0,
+  "aid": {
+    "aid_type": "discapacitat",
+    "request_date": "2026-02-03",
+    "resolution_date": null,
+    "status": "en_espera",
+    "waiting_days": 312,
+    "legal_max_days": 180,
+    "pla_cura_target_days": 60,
+    "days_beyond_legal": 132,
+    "out_of_pocket_before_aid_eur": 6234.5,
+    "out_of_pocket_during_wait_eur": 5311.0,
+    "cost_per_waiting_day_eur": 17.02,
+    "cost_of_delay_beyond_legal_eur": 2246.64,
+    "cost_of_delay_beyond_pla_cura_eur": 4289.04
+  }
+}
+```
+
+| Camp | Significat |
+|---|---|
+| `total_eur` | Totes les despeses registrades. |
+| `by_category` | Total per categoria (per a un gràfic de barres o de pastís). |
+| `informal_care_hours` | Hores de cura d'un familiar (valorades a `informal_care_eur_per_hour`). |
+| `aid` | `null` si no hi ha cap sol·licitud d'ajut. |
+| `aid.status` | `"resolt"` o `"en_espera"`. |
+| `aid.waiting_days` | Dies des de la sol·licitud fins a la resolució (o fins avui si encara s'espera). |
+| `aid.days_beyond_legal` | Dies d'espera per sobre del termini legal (180). |
+| `aid.out_of_pocket_before_aid_eur` | Tot el que s'ha pagat fins que arriba l'ajut (o fins avui). |
+| `aid.out_of_pocket_during_wait_eur` | El que s'ha pagat **mentre s'esperava**. |
+| `aid.cost_per_waiting_day_eur` | `during_wait / waiting_days`. |
+| `aid.cost_of_delay_beyond_legal_eur` | Estimació del cost dels dies d'espera que excedeixen el termini legal. |
+| `aid.cost_of_delay_beyond_pla_cura_eur` | Igual, però respecte a l'objectiu del Pla Cura (60 dies). |
+
+Nota: `informal_care_eur_per_hour` no és a la classe `HiddenCost` d'`Api.kt` (Gson l'ignora).
+
+Errors: `404`.
+
+## GET `/patients/{id}/consent`
+
+```json
+{
+  "personal_use": true,
+  "share_with_clinician": false,
+  "research_anonymized": true,
+  "environmental_location": true
+}
+```
+
+| Camp | Significat | Defecte |
+|---|---|---|
+| `personal_use` | Fer servir les meves dades per a les meves prediccions | `true` |
+| `share_with_clinician` | Compartir un resum amb el meu equip clínic | `false` |
+| `research_anonymized` | Incloure les meves dades, anonimitzades, en estadístiques de recerca i polítiques públiques | `false` |
+| `environmental_location` | Fer servir la meva ubicació (aproximada) per a la meteo | `true` |
+
+Si la persona no ha desat mai res, es retornen els valors per defecte. Al dataset sintètic els consentiments ja vénen precarregats: la meitat dels pacients (els de posició parella: `P001`, `P003`...) comparteixen amb l'equip clínic i el 70% amb recerca. **`P001` comença amb tot a `true`**; per a la demo, desactiveu i torneu a activar `share_with_clinician` per ensenyar el `403` del resum clínic.
+
+Errors: `404`.
+
+## PUT `/patients/{id}/consent`
+
+Cos de la petició (els 4 camps; els que falten prenen el valor per defecte):
+
+```json
+{
+  "personal_use": true,
+  "share_with_clinician": true,
+  "research_anonymized": false,
+  "environmental_location": true
+}
+```
+
+Resposta: el consentiment desat (mateix format que el GET).
+
+Errors: `404`, `422`.
+
+## GET `/patients/{id}/clinician-summary?days=90`
+
+Resum per portar a la consulta. **Només funciona si `share_with_clinician` és `true`.**
+
+```json
+{
+  "period_days": 90,
+  "n_logs": 84,
+  "adherence_pct": 93.3,
+  "high_fatigue_days": 17,
+  "weekly": [
+    {"week": "2026-09-14/2026-09-20", "fatigue": 4.6, "sleep_hours": 6.9, "stress": 4.3, "activity": 6.1}
+  ],
+  "symptom_counts": {"formigueig": 4, "visio_borrosa": 2},
+  "triggers": [
+    {"factor": "heat", "label": "Fer 4 °C més de calor (per sobre de 24 °C)", "odds_multiplier": 3.1, "population_odds_multiplier": 1.9}
+  ]
+}
+```
+
+Errors: `404`; `403` sense consentiment:
+
+```json
+{"detail": "La persona no ha donat consentiment per compartir dades amb l'equip clínic"}
+```
+
+## GET `/research/cost-summary`
+
+Mètrica agregada i anònima per a polítiques públiques. Només inclou les persones amb `research_anonymized = true`.
+
+```json
+{
+  "n_people": 42,
+  "median_waiting_days": 268.0,
+  "pct_beyond_legal": 83.3,
+  "median_out_of_pocket_during_wait_eur": 3120.4,
+  "total_out_of_pocket_during_wait_eur": 141502.9,
+  "still_waiting": 25
+}
+```
+
+Si ningú amb consentiment té sol·licitud d'ajut, només retorna `{"n_people": N}`.

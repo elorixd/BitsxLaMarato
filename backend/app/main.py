@@ -6,6 +6,7 @@ Des de l'emulador d'Android, el backend és a http://10.0.2.2:8000
 """
 from __future__ import annotations
 
+import datetime as dt
 from datetime import date, timedelta
 from functools import lru_cache
 from typing import Literal
@@ -67,7 +68,7 @@ def _startup() -> None:
 
 # ---------------------------------------------------------------- esquemes
 class DailyLogIn(BaseModel):
-    date: date = Field(default_factory=date.today)
+    date: dt.date = Field(default_factory=dt.date.today)
     fatigue: int = Field(ge=0, le=10, description="0 = gens, 10 = extrema")
     sleep_hours: float = Field(ge=0, le=14)
     stress: int = Field(ge=0, le=10)
@@ -77,7 +78,7 @@ class DailyLogIn(BaseModel):
 
 
 class ExpenseIn(BaseModel):
-    date: date = Field(default_factory=date.today)
+    date: dt.date = Field(default_factory=dt.date.today)
     category: Literal["fisioterapia", "desplacaments", "adaptacions", "material", "cures_informals", "altres"]
     amount_eur: float | None = Field(default=None, ge=0)
     hours: float | None = Field(default=None, ge=0, description="Només per a cures_informals")
@@ -86,8 +87,8 @@ class ExpenseIn(BaseModel):
 
 class AidIn(BaseModel):
     aid_type: Literal["dependencia", "discapacitat", "altres"] = "dependencia"
-    request_date: date
-    resolution_date: date | None = None
+    request_date: dt.date
+    resolution_date: dt.date | None = None
     monthly_amount_eur: float | None = None
 
 
@@ -112,6 +113,11 @@ def _consent(patient_id: str) -> dict:
         return ConsentIn().model_dump()
     row = df.iloc[0].to_dict()
     return {k: bool(row[k]) for k in ConsentIn.model_fields}
+
+
+def _records(df: pd.DataFrame) -> list[dict]:
+    """DataFrame -> llista de dicts JSON-segura (NaN -> null)."""
+    return df.astype(object).where(df.notna(), None).to_dict(orient="records")
 
 
 def _streak(dates: list[str], today: date) -> int:
@@ -165,7 +171,7 @@ def list_logs(patient_id: str, days: int = 30):
     since = (date.today() - timedelta(days=days)).isoformat()
     df = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date >= ? ORDER BY date",
                      (patient_id, since))
-    return df.to_dict(orient="records")
+    return _records(df)
 
 
 @app.get("/patients/{patient_id}/prediction/tomorrow")
@@ -202,7 +208,8 @@ def predict_tomorrow(patient_id: str):
         "date": tomorrow.isoformat(),
         "based_on_log_date": last["date"],
         "prediction": result,
-        "weather_tomorrow": {k: w_tomorrow[k] for k in ["tmax", "tmin", "humidity", "pressure", "daylight_h", "source"]},
+        "weather_tomorrow": {k: (round(w_tomorrow[k], 1) if k != "source" else w_tomorrow[k])
+                             for k in ["tmax", "tmin", "humidity", "pressure", "daylight_h", "source"]},
         "clinical_alert": None,
         "disclaimer": "Orientatiu. No substitueix el criteri del teu equip clínic.",
     }
@@ -220,8 +227,8 @@ def triggers(patient_id: str):
 @app.get("/patients/{patient_id}/expenses")
 def list_expenses(patient_id: str):
     _require_patient(patient_id)
-    return db.query_df("SELECT * FROM expenses WHERE patient_id = ? ORDER BY date DESC",
-                       (patient_id,)).to_dict(orient="records")
+    return _records(db.query_df("SELECT * FROM expenses WHERE patient_id = ? ORDER BY date DESC",
+                                (patient_id,)))
 
 
 @app.post("/patients/{patient_id}/expenses")
@@ -244,8 +251,8 @@ def add_expense(patient_id: str, e: ExpenseIn):
 @app.get("/patients/{patient_id}/aid")
 def get_aid(patient_id: str):
     _require_patient(patient_id)
-    return db.query_df("SELECT * FROM aid_applications WHERE patient_id = ? ORDER BY request_date",
-                       (patient_id,)).to_dict(orient="records")
+    return _records(db.query_df("SELECT * FROM aid_applications WHERE patient_id = ? ORDER BY request_date",
+                                (patient_id,)))
 
 
 @app.post("/patients/{patient_id}/aid")

@@ -49,7 +49,7 @@ def make_patients(n: int, rng: np.random.Generator) -> pd.DataFrame:
                 "true_b_sleep": abs(rng.normal(0.45, 0.20)),
                 "true_b_stress": abs(rng.normal(0.35, 0.18)),
                 "true_b_overexertion": abs(rng.normal(0.35, 0.15)),
-                "true_intercept": rng.normal(-1.0, 0.45) + 0.18 * edss,
+                "true_intercept": rng.normal(-1.5, 0.45) + 0.18 * edss,
             }
         )
     df = pd.DataFrame(rows)
@@ -70,7 +70,7 @@ def make_daily_logs(patients: pd.DataFrame, weather: pd.DataFrame, rng: np.rando
     jump = np.r_[0, np.abs(np.diff(tmax))]
     prev3 = pd.Series(tmax).shift(1).rolling(3, min_periods=1).mean().bfill().to_numpy()
     cold_drop = np.clip(prev3 - tmax - 4, 0, None)  # "primers freds": baixada respecte als 3 dies anteriors
-    weekday = pd.to_datetime(pd.Series(dates)).dt.weekday.to_numpy()
+    weekday = pd.to_datetime(pd.Series(dates)).dt.day_of_week.to_numpy()
 
     rows = []
     for p in patients.itertuples():

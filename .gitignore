@@ -72,7 +72,7 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
-backend/data/*.db
+backend/data/
 backend/data/weather_cache.csv
 
 # Android

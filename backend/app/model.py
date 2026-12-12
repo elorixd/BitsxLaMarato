@@ -170,7 +170,7 @@ def describe(feature: str, row: dict) -> str:
         "cold_drop": "Arriben els primers freds",
         "humidity": f"Humitat alta ({row.get('humidity', 0):.0f}%)",
         "pressure_change": f"Canvi de pressió atmosfèrica ({row.get('pressure_change', 0):+.0f} hPa)",
-        "daylight": f"Poques hores de llum ({row.get('daylight', 0):.1f} h)",
+        "daylight": f"Hores de llum ({row.get('daylight', 0):.1f} h)",
         "sleep_deficit": f"Poc son ({row.get('sleep_hours', 0):.1f} h)",
         "stress": f"Estrès alt avui ({row.get('stress', 0):.0f}/10)",
         "overexertion": f"Molta activitat avui ({row.get('activity', 0):.0f}/10)",

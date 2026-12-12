@@ -84,7 +84,7 @@ def synthetic_weather(start: date, end: date, seed: int = 0) -> pd.DataFrame:
     """Clima aproximat de Barcelona (només per treballar sense internet)."""
     rng = np.random.default_rng(seed)
     days = pd.date_range(start, end, freq="D")
-    doy = days.dayofyear.to_numpy()
+    doy = days.day_of_year.to_numpy()
     season = np.sin(2 * np.pi * (doy - 110) / 365)
     noise = np.zeros(len(days))
     for i in range(1, len(days)):  # anomalia persistent (AR1) -> onades de calor/fred
