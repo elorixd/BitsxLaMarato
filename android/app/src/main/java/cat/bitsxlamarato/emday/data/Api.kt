@@ -249,7 +249,20 @@ data class ClinicianPatient(
 // Endpoints
 // ---------------------------------------------------------------------------
 
+/** Dades bàsiques d'un pacient (GET /patients/{id}). Serveix per comprovar el codi en entrar. */
+data class PatientInfo(
+    @SerializedName("patient_id") val patientId: String,
+    val sex: String? = null,
+    val age: Int? = null,
+    val edss: Double? = null,
+    @SerializedName("n_logs") val nLogs: Int? = null,
+    @SerializedName("streak_days") val streakDays: Int? = null,
+)
+
 interface EmApi {
+    @GET("patients/{id}")
+    suspend fun getPatient(@Path("id") id: String): PatientInfo
+
     @POST("patients/{id}/logs")
     suspend fun addLog(@Path("id") id: String, @Body log: DailyLogIn): LogResponse
 
@@ -310,7 +323,8 @@ interface EmApi {
 }
 
 object ApiClient {
-    val patientId: String = BuildConfig.PATIENT_ID
+    /** Pacient actual. El fixa la pantalla d'entrada (LoginScreen); per defecte, el de la demo. */
+    var patientId: String = BuildConfig.PATIENT_ID
 
     val api: EmApi by lazy {
         Retrofit.Builder()

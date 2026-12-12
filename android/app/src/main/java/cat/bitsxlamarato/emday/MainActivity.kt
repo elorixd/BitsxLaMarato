@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
@@ -26,16 +27,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import cat.bitsxlamarato.emday.data.ApiClient
+import cat.bitsxlamarato.emday.data.Session
+import cat.bitsxlamarato.emday.data.SessionStore
 import cat.bitsxlamarato.emday.ui.ClinicianPatientPicker
 import cat.bitsxlamarato.emday.ui.ConsentScreen
 import cat.bitsxlamarato.emday.ui.CostScreen
 import cat.bitsxlamarato.emday.ui.DataScreen
+import cat.bitsxlamarato.emday.ui.LoginScreen
 import cat.bitsxlamarato.emday.ui.LogScreen
 import cat.bitsxlamarato.emday.ui.TomorrowScreen
 
@@ -63,7 +70,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                if (BuildConfig.ROLE == "clinician") ClinicianApp() else PatientApp()
+                val context = LocalContext.current
+                // Sessió desada al mòbil: si no n'hi ha, primer la pantalla d'entrada
+                var session by remember { mutableStateOf(SessionStore.load(context)) }
+                val logout = {
+                    SessionStore.clear(context)
+                    session = null
+                }
+                val s = session
+                when {
+                    s == null -> LoginScreen(onLogin = {
+                        SessionStore.save(context, it)
+                        session = it
+                    })
+                    s.role == Session.ROLE_CLINICIAN -> ClinicianApp(s.name ?: "Equip clínic", onLogout = logout)
+                    else -> {
+                        val id = s.patientId ?: ApiClient.patientId
+                        ApiClient.patientId = id   // pantalles que encara fan servir el valor per defecte
+                        PatientApp(id, onLogout = logout)
+                    }
+                }
             }
         }
     }
@@ -83,31 +109,39 @@ private fun TabBar(tabs: List<Tab>, selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-/** App del pacient: 5 pestanyes. */
+/** Interfície del pacient: 5 pestanyes. */
 @Composable
-private fun PatientApp() {
+private fun PatientApp(patientId: String, onLogout: () -> Unit) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     Scaffold(
+        topBar = {
+            SessionHeader(
+                title = "Pacient $patientId",
+                subtitle = "El meu dia amb EM",
+                actionText = "Tancar sessió",
+                onAction = onLogout,
+            )
+        },
         bottomBar = { TabBar(patientTabs, selected) { selected = it } },
     ) { padding ->
         val modifier = Modifier.padding(padding)
         when (selected) {
-            0 -> LogScreen(modifier, onSaved = { selected = 1 })
-            1 -> TomorrowScreen(modifier)
-            2 -> DataScreen(modifier)
-            3 -> CostScreen(modifier)
-            else -> ConsentScreen(modifier)
+            0 -> LogScreen(modifier, patientId = patientId, onSaved = { selected = 1 })
+            1 -> TomorrowScreen(modifier, patientId = patientId)
+            2 -> DataScreen(modifier, patientId = patientId)
+            3 -> CostScreen(modifier, patientId = patientId)
+            else -> ConsentScreen(modifier, patientId = patientId)
         }
     }
 }
 
 /**
- * App de l'equip clínic (variant "metge"): primer la llista de pacients que han donat consentiment;
+ * Interfície de l'equip clínic: primer la llista de pacients que han donat consentiment;
  * després, per al pacient triat, les mateixes pestanyes que veu ell (excepte Registre).
  * Transparència: el metge veu exactament el mateix que el pacient, ni més ni menys.
  */
 @Composable
-private fun ClinicianApp() {
+private fun ClinicianApp(name: String, onLogout: () -> Unit) {
     var patientId by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by rememberSaveable { mutableIntStateOf(0) }
 
@@ -116,7 +150,16 @@ private fun ClinicianApp() {
 
     val id = patientId
     if (id == null) {
-        Scaffold { padding ->
+        Scaffold(
+            topBar = {
+                SessionHeader(
+                    title = name,
+                    subtitle = "Equip clínic",
+                    actionText = "Tancar sessió",
+                    onAction = onLogout,
+                )
+            },
+        ) { padding ->
             ClinicianPatientPicker(
                 modifier = Modifier.padding(padding),
                 onOpen = {
@@ -127,7 +170,14 @@ private fun ClinicianApp() {
         }
     } else {
         Scaffold(
-            topBar = { PatientHeader(id, onChange = { patientId = null }) },
+            topBar = {
+                SessionHeader(
+                    title = "Pacient $id",
+                    subtitle = "$name · vista de l'equip clínic (sense Registre)",
+                    actionText = "Canviar de pacient",
+                    onAction = { patientId = null },
+                )
+            },
             bottomBar = { TabBar(clinicianTabs, selected) { selected = it } },
         ) { padding ->
             val modifier = Modifier.padding(padding)
@@ -141,26 +191,24 @@ private fun ClinicianApp() {
     }
 }
 
-/** Capçalera sempre visible: pacient actual i botó per canviar-ne. */
+/** Capçalera sempre visible: qui és (o quin pacient es mira) i una acció (tancar sessió / canviar de pacient). */
 @Composable
-private fun PatientHeader(patientId: String, onChange: () -> Unit) {
+private fun SessionHeader(title: String, subtitle: String, actionText: String, onAction: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().statusBarsPadding()
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Pacient $patientId", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Vista de l'equip clínic · només lectura del registre",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall)
             }
-            TextButton(onClick = onChange) { Text("Canviar de pacient") }
+            TextButton(onClick = onAction) { Text(actionText) }
         }
     }
 }

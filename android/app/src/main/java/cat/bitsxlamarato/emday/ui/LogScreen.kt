@@ -50,7 +50,7 @@ private val SYMPTOMS = listOf(
  * [onSaved] es crida quan l'usuari vol anar a veure la predicció de demà.
  */
 @Composable
-fun LogScreen(modifier: Modifier = Modifier, onSaved: () -> Unit) {
+fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patientId, onSaved: () -> Unit) {
     // --- Estat del formulari (valors per defecte raonables) ---
     // Els Slider treballen amb Float, per això guardem Float i convertim en enviar.
     var fatigue by remember { mutableFloatStateOf(4f) }
@@ -123,7 +123,7 @@ fun LogScreen(modifier: Modifier = Modifier, onSaved: () -> Unit) {
                             symptoms = selectedSymptoms.toList(),
                             newSymptomOver24h = newSymptomOver24h,
                         )
-                        result = ApiClient.api.addLog(ApiClient.patientId, log)
+                        result = ApiClient.api.addLog(patientId, log)
                     } catch (e: Exception) {
                         error = "No s'ha pogut guardar. Comprova que el backend està en marxa a " +
                             "10.0.2.2:8000 (${e.message ?: "error desconegut"})."

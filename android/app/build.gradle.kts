@@ -19,22 +19,6 @@ android {
         buildConfigField("String", "PATIENT_ID", "\"P001\"")
     }
 
-    // Dues apps del mateix projecte: la del pacient i la de l'equip clínic.
-    // A Android Studio: Build > Select Build Variant > pacientDebug o metgeDebug.
-    flavorDimensions += "rol"
-    productFlavors {
-        create("pacient") {
-            dimension = "rol"
-            buildConfigField("String", "ROLE", "\"patient\"")
-        }
-        create("metge") {
-            dimension = "rol"
-            applicationIdSuffix = ".metge"   // s'instal·la al costat de la del pacient
-            versionNameSuffix = "-metge"
-            buildConfigField("String", "ROLE", "\"clinician\"")
-        }
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true

@@ -182,13 +182,13 @@ python -m pytest -q
 2. Deixa que faci el *Gradle sync*. La primera vegada es descarrega **Gradle 8.9** i les dependències (pot trigar uns minuts).
    - Al repo **no hi ha el `gradlew` ni el `gradle-wrapper.jar`**, per això cal fer servir Android Studio. Si tens Gradle instal·lat i vols compilar des del terminal, executa una vegada `gradle wrapper` dins de `android/`.
 3. Crea un emulador (*Device Manager*) i prem ▶ *Run*.
-   - Hi ha **dues apps** al mateix projecte (*Build → Select Build Variant*):
-     **`pacientDebug`** = "El meu dia amb EM" (registre, prediccions, dades, cost, privacitat) i
-     **`metgeDebug`** = "EM · Equip clínic": les mateixes pestanyes que l'app del pacient **excepte Registre**
-     (Demà, Dades, Cost ocult, Privacitat). Primer es tria el pacient en una llista (un metge en té diversos; només
-     hi surten els que han donat consentiment, primer els que tenen un possible brot) i es pot canviar de pacient en qualsevol moment.
-     El metge pot afegir despeses al *Cost ocult* (queden marcades com a afegides per l'equip clínic) i la *Privacitat* és només de lectura.
-     Totes dues es poden instal·lar al mateix mòbil. El metge veu **exactament el mateix** que el pacient, ni més ni menys.
+   - En obrir l'app surt la **pantalla d'entrada**: *Sóc pacient* (amb el codi, p. ex. `P001`) o *Sóc de l'equip clínic* (amb el nom).
+     La sessió queda desada al mòbil fins que es prem **Tancar sessió**. Prototip: sense contrasenya.
+     - **Pacient**: Registre, Demà, Dades, Cost ocult i Privacitat.
+     - **Equip clínic**: les mateixes pestanyes **excepte Registre** (Demà, Dades, Cost ocult, Privacitat). Primer es tria el pacient
+       en una llista (un metge en té diversos; només hi surten els que han donat consentiment, primer els que tenen un possible brot)
+       i es pot canviar de pacient en qualsevol moment. Pot afegir despeses al *Cost ocult* (queden marcades com a afegides pel metge)
+       i la *Privacitat* és només de lectura. Veu **exactament el mateix** que el pacient, ni més ni menys.
 4. Assegura't que el backend està en marxa al portàtil. **L'emulador veu el portàtil a l'adreça `10.0.2.2:8000`** (ja està configurat).
 
 **Amb un mòbil real** (mateixa wifi que el portàtil):
