@@ -6,6 +6,9 @@ calibrades amb la literatura (veure docs/DADES.md):
 - 60-80% de les persones amb EM empitjoren amb la calor (fenomen d'Uhthoff).
 - Canvis bruscos de temperatura i primers freds també influeixen.
 - Son, estrès i sobreesforç (patró "boom-bust") afecten la fatiga de l'endemà.
+- Els dies dolents la persona marca "Què creus que t'ha afectat avui?"
+  (perceived_triggers). Ho fa guiada pel que realment ha passat, però amb
+  biaixos: ~40% creu en un factor concret encara que les dades no ho diguin.
 
 Cada pacient té la SEVA sensibilitat a cada factor (paràmetres "veritables"
 guardats a patients.csv). Així podem comprovar si el model les redescobreix.
@@ -28,7 +31,17 @@ def _sigmoid(x):
     return 1.0 / (1.0 + np.exp(-x))
 
 
+# Factors que la persona pot marcar al registre diari (claus de perceived.TRIGGERS)
+PERCEIVED_KEYS = ["calor", "son", "estres", "activitat", "canvi_temps"]
+BELIEF_BIAS_P = 0.40  # fracció de pacients amb una creença fixa
+BELIEF_BIAS_BOOST = 0.35  # +probabilitat de marcar el factor en què creu, els dies dolents
+PERCEIVED_MIN_FATIGUE = 6  # només es pregunta (i es marca) els dies de fatiga >= 6
+PERCEIVED_ANSWER_P = 0.7  # els dies dolents, probabilitat de marcar algun xip
+
+
 def make_patients(n: int, rng: np.random.Generator) -> pd.DataFrame:
+    # RNG fill (spawn no avança l'estat de rng): així els paràmetres de sempre no canvien
+    brng = rng.spawn(1)[0]
     rows = []
     for i in range(n):
         heat_sensitive = rng.random() < 0.70
@@ -50,6 +63,8 @@ def make_patients(n: int, rng: np.random.Generator) -> pd.DataFrame:
                 "true_b_stress": abs(rng.normal(0.35, 0.18)),
                 "true_b_overexertion": abs(rng.normal(0.35, 0.15)),
                 "true_intercept": rng.normal(-1.5, 0.45) + 0.18 * edss,
+                # creença fixa: marca aquest factor sovint, digui el que digui la dada
+                "true_belief_bias": str(brng.choice(PERCEIVED_KEYS)) if brng.random() < BELIEF_BIAS_P else "",
             }
         )
     df = pd.DataFrame(rows)
@@ -58,7 +73,27 @@ def make_patients(n: int, rng: np.random.Generator) -> pd.DataFrame:
     df.loc[demo, ["sex", "age", "edss", "adherence"]] = ["F", 38, 2.0, 0.95]
     df.loc[demo, ["true_heat_sensitive", "true_heat_threshold", "true_b_heat", "true_b_sleep", "true_intercept"]] = [
         True, 24.0, 0.45, 0.6, -0.9]
+    # ...i creu que el que l'afecta és l'estrès (la demo mostra el desajust: la dada diu calor)
+    # (en realitat l'estrès gairebé no l'afecta)
+    df.loc[demo, ["true_belief_bias", "true_b_stress"]] = ["estres", 0.05]
     return df
+
+
+def _perceived_triggers(p, fatigue: int, contrib: dict[str, float], prng: np.random.Generator) -> str:
+    """Xips "Què creus que t'ha afectat avui?" que marca la persona (text separat per comes)."""
+    if fatigue < PERCEIVED_MIN_FATIGUE or prng.random() >= PERCEIVED_ANSWER_P:
+        return ""
+    bias = getattr(p, "true_belief_bias", "")
+    ticked = []
+    for key in PERCEIVED_KEYS:
+        prob = _sigmoid(-1.5 + 2.5 * contrib[key] + prng.normal(0, 0.3))
+        if key == bias:
+            prob += BELIEF_BIAS_BOOST
+        if prng.random() < prob:
+            ticked.append(key)
+    if prng.random() < 0.1:
+        ticked.append("altres")
+    return ",".join(ticked)
 
 
 def make_daily_logs(patients: pd.DataFrame, weather: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
@@ -72,6 +107,7 @@ def make_daily_logs(patients: pd.DataFrame, weather: pd.DataFrame, rng: np.rando
     cold_drop = np.clip(prev3 - tmax - 4, 0, None)  # "primers freds": baixada respecte als 3 dies anteriors
     weekday = pd.to_datetime(pd.Series(dates)).dt.day_of_week.to_numpy()
 
+    prng = rng.spawn(1)[0]  # RNG propi per als xips: no altera la resta de la generació
     rows = []
     for p in patients.itertuples():
         heat = np.clip(tmax - p.true_heat_threshold, 0, None)
@@ -88,6 +124,14 @@ def make_daily_logs(patients: pd.DataFrame, weather: pd.DataFrame, rng: np.rando
             overexertion = max(0.0, activity_prev - 6)
             sleep_debt = max(0.0, 7 - (sleep + sleep_prev) / 2)  # deute de son de les 2 últimes nits
 
+            # Contribució real de cada factor (en log-odds) aquest dia
+            contrib = {
+                "calor": p.true_b_heat * heat[t],
+                "son": p.true_b_sleep * sleep_debt,
+                "estres": p.true_b_stress * max(0.0, (stress - 5) / 2),
+                "activitat": p.true_b_overexertion * overexertion,
+                "canvi_temps": p.true_b_jump * max(0.0, jump[t] - 3) + p.true_b_cold * cold_drop[t],
+            }
             logit = (
                 p.true_intercept
                 + p.true_b_heat * heat[t]
@@ -117,6 +161,8 @@ def make_daily_logs(patients: pd.DataFrame, weather: pd.DataFrame, rng: np.rando
             if in_relapse:
                 symptoms.append("simptoma_nou")
 
+            perceived = _perceived_triggers(p, fatigue, contrib, prng)
+
             activity = np.clip(6.5 - 0.45 * (fatigue - 5) + (1.0 if weekday[t] >= 5 else 0) + rng.normal(0, 1.5), 0, 10)
 
             if rng.random() < p.adherence:  # dies sense registre (adherència realista)
@@ -130,6 +176,7 @@ def make_daily_logs(patients: pd.DataFrame, weather: pd.DataFrame, rng: np.rando
                         "activity": int(round(activity)),
                         "symptoms": ",".join(symptoms),
                         "new_symptom_over_24h": int(in_relapse),
+                        "perceived_triggers": perceived,
                     }
                 )
             fatigue_prev, activity_prev, sleep_prev = fatigue, activity, sleep

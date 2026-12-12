@@ -52,6 +52,8 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | PUT | `/patients/{id}/consent` | Desar consentiments | `setConsent` |
 | GET | `/patients/{id}/clinician-summary?days=90` | Resum per a la consulta (cal consentiment) | no |
 | GET | `/research/cost-summary` | Mètrica agregada i anònima | no |
+| GET | `/patients/{id}/accuracy?days=30` | Com encerta l'app amb la persona (prediccions vs com s'ha sentit) | no |
+| GET | `/patients/{id}/perceived-triggers` | El que la persona creu que l'afecta vs el que diuen les dades | no |
 | GET | `/model/learning-curve` | Encert del model segons els dies de registre | no |
 | GET | `/patients/{id}/timeline?days=60&viewer=patient` | Visor: dades dia a dia, **pacient** vs **entorn** (`viewer=clinician` exigeix consentiment) | `timeline` |
 | GET | `/clinician/patients` | Pacients que comparteixen dades amb l'equip clínic | `clinicianPatients` |
@@ -120,6 +122,7 @@ Cos de la petició:
 | `activity` | enter | sí | 0 – 10 |
 | `symptoms` | llista de text | no (defecte `[]`) | Valors suggerits: `visio_borrosa`, `formigueig`, `debilitat`, `simptoma_nou` |
 | `new_symptom_over_24h` | booleà | no (defecte `false`) | `true` = símptoma nou que dura >24 h → la predicció es bloqueja i es mostra alerta clínica |
+| `perceived_triggers` | llista de text | no (defecte `[]`) | **Nou.** "Què creus que t'ha afectat avui?" Valors: `calor`, `son`, `estres`, `activitat`, `canvi_temps`, `altres` (qualsevol altre → `422`). No entra al model: es compara amb el que aprèn (`/perceived-triggers`) |
 | `date` | text `AAAA-MM-DD` | no (defecte avui) | A Kotlin, deixeu-lo a `null` i el posa el servidor |
 
 Resposta:
@@ -130,10 +133,21 @@ Resposta:
   "streak_days": 6,
   "total_logs": 348,
   "model_personalization_pct": 100,
-  "message": "Gràcies! Cada registre fa que la predicció s'assembli més a tu."
+  "message": "Gràcies! Cada registre fa que la predicció s'assembli més a tu.",
+  "feedback": {
+    "predicted_probability": 0.72,
+    "predicted_risk_level": "alt",
+    "predicted_reasons": ["Calor prevista: 31 °C", "Poc son la nit passada (5.5 h)"],
+    "actual_fatigue": 8,
+    "actual_high_fatigue": true,
+    "hit": true,
+    "outcome": "encert_dolent",
+    "message": "Ahir vam preveure risc alt (72%) i avui has tingut un dia dur (8/10). Ho vam encertar."
+  }
 }
 ```
 
+- `feedback` (**nou**): "Ahir et vam dir… i com t'has trobat?". Compara la predicció que es va fer per a aquest dia (la que va veure la persona a `/prediction/tomorrow`) amb la fatiga que acaba de registrar. És `null` si no hi havia cap predicció per a aquest dia. `outcome`: `encert_dolent`, `encert_bo`, `fals_alarma` o `no_previst`. Mostreu `message` en una targeta just després de guardar. Si la persona torna a enviar el registre del mateix dia (p. ex. al vespre), el registre se substitueix i el `feedback` es recalcula.
 - `model_personalization_pct` = `min(100, round(100 * total_logs / 60))`. És la "barra de progrés" de la gamificació: amb 60 registres el model ja és "teu" al 100%.
 
 Errors: `404`, `422`.
@@ -322,6 +336,57 @@ Resposta:
 Com mostrar-ho: "Fer 4 °C més de calor **multiplica per 3,1** el teu risc (la mitjana: ×1,9)". Un valor < 1 vol dir que aquell factor no l'afecta (o fins i tot la protegeix).
 
 Errors: `404`.
+
+## GET `/patients/{id}/accuracy?days=30`
+
+Com encerta l'app amb aquesta persona: compara les prediccions guardades (cada vegada que es demana `/prediction/tomorrow` sense paràmetres de simulador) amb la fatiga registrada. Al començar, el backend genera un historial honest dels últims 30 dies (cada predicció feta només amb les dades que es tenien aquell dia) perquè la demo ja tingui dades.
+
+```json
+{
+  "n_days": 25,
+  "hits": 24,
+  "hit_rate": 0.96,
+  "brier": 0.021,
+  "bad_days": 1,
+  "bad_days_anticipated": 0,
+  "days": [
+    {"date": "2026-11-12", "probability": 0.014, "risk_level": "baix", "actual_fatigue": 3, "hit": true}
+  ],
+  "message": "Els últims 30 dies, l'app ha encertat 24 de 25 dies amb tu. Del dia dolent, no en va avisar."
+}
+```
+
+- Un dia compta com a "previst dolent" si `probability >= 0.5`; dia dolent real = fatiga ≥ 7.
+- `bad_days_anticipated` / `bad_days` és la xifra exigent (amb pocs dies dolents, `hit_rate` sempre surt alt).
+- `brier`: error quadràtic mitjà de la probabilitat (0 = perfecte). Sense dades: `n_days = 0`, `hit_rate` i `brier` `null`.
+
+## GET `/patients/{id}/perceived-triggers`
+
+El que la persona **creu** que l'afecta (xips de `perceived_triggers` en els dies dolents, fatiga ≥ 6) comparat amb el que el seu **model personal** ha après. Molt útil per a la persona i per al mode Metge.
+
+```json
+{
+  "n_bad_days": 305,
+  "n_days_with_triggers": 205,
+  "items": [
+    {"trigger": "canvi_temps", "label": "Canvis de temps", "perceived_pct": 28.3, "model_odds_multiplier": 21.67, "agreement": "infravalorat"},
+    {"trigger": "calor", "label": "Calor", "perceived_pct": 72.2, "model_odds_multiplier": 7.84, "agreement": "coincideix"},
+    {"trigger": "estres", "label": "Estrès", "perceived_pct": 43.9, "model_odds_multiplier": 0.95, "agreement": "sobrevalorat"},
+    {"trigger": "altres", "label": "Altres", "perceived_pct": 9.8, "model_odds_multiplier": null, "agreement": "poc_rellevant"}
+  ],
+  "insights": [
+    "Les teves dades diuen que els canvis de temps t'afecten força (x21,7 el risc), però gairebé mai els assenyales.",
+    "Sovint assenyales l'estrès (44% dels dies dolents), però a les teves dades no hi té gaire efecte.",
+    "Coincidim: l'excés d'activitat t'afecta i tu també ho notes."
+  ],
+  "enough_data": true
+}
+```
+
+- `agreement`: `coincideix` (ho marca ≥30% i efecte ≥ x1,5), `infravalorat` (efecte ≥ x1,5 però ho marca <30%), `sobrevalorat` (ho marca ≥30% però efecte < x1,5), `poc_rellevant`.
+- `perceived_pct`: % dels dies dolents **en què ha marcat algun xip** (els dies sense resposta no compten).
+- Amb menys de 5 dies dolents amb xips: `enough_data: false` i un únic insight "Encara no hi ha prou dies…".
+- Mostreu els `insights` tal qual (màxim 3, el més important primer).
 
 ## GET `/patients/{id}/expenses`
 
@@ -524,6 +589,9 @@ Errors: `404`; `403` sense consentiment:
 ```json
 {"detail": "La persona no ha donat consentiment per compartir dades amb l'equip clínic"}
 ```
+
+**Nou:** la resposta inclou també `perceived_vs_model` (mateix format que `/perceived-triggers`) i `accuracy` (mateix format que `/accuracy`, últims 30 dies).
+
 
 ## GET `/research/cost-summary`
 

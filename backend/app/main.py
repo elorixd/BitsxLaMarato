@@ -16,7 +16,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from . import config, cost, db
+from . import config, cost, db, feedback, perceived
 from .features import build_prediction_row, build_training_table
 from .model import PersonalModel, PopulationModel, _with, explain, what_if
 from .weather import get_weather, tomorrow_forecast
@@ -36,6 +36,10 @@ def bootstrap() -> None:
     db.init_db()
     if not config.MODEL_PATH.exists():
         train_population().save()
+    if db.query_df("SELECT COUNT(*) AS n FROM prediction_log")["n"].iloc[0] == 0:
+        # Historial de prediccions (honest) perquè la demo ja tingui "encert" acumulat
+        logs = db.query_df("SELECT * FROM daily_logs")
+        feedback.backfill(logs, weather_for(logs), days=30)
 
 
 def train_population() -> PopulationModel:
@@ -77,6 +81,8 @@ class DailyLogIn(BaseModel):
     activity: int = Field(ge=0, le=10)
     symptoms: list[str] = []
     new_symptom_over_24h: bool = False
+    # "Què creus que t'ha afectat avui?" (no entra al model: es compara amb el que aprèn)
+    perceived_triggers: list[Literal["calor", "son", "estres", "activitat", "canvi_temps", "altres"]] = []
 
 
 class ExpenseIn(BaseModel):
@@ -164,9 +170,9 @@ def add_log(patient_id: str, log: DailyLogIn):
     _require_patient(patient_id)
     db.execute(
         "INSERT OR REPLACE INTO daily_logs (patient_id, date, fatigue, sleep_hours, stress, activity, symptoms,"
-        " new_symptom_over_24h) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " new_symptom_over_24h, perceived_triggers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (patient_id, log.date.isoformat(), log.fatigue, log.sleep_hours, log.stress, log.activity,
-         ",".join(log.symptoms), int(log.new_symptom_over_24h)),
+         ",".join(log.symptoms), int(log.new_symptom_over_24h), ",".join(log.perceived_triggers)),
     )
     dates = db.query_df("SELECT date FROM daily_logs WHERE patient_id = ?", (patient_id,))["date"].tolist()
     n = len(dates)
@@ -177,6 +183,8 @@ def add_log(patient_id: str, log: DailyLogIn):
         # Gamificació: el teu registre fa el model més teu
         "model_personalization_pct": min(100, round(100 * n / 60)),
         "message": "Gràcies! Cada registre fa que la predicció s'assembli més a tu.",
+        # "Ahir et vam dir... i com t'has trobat?" (null si no hi havia predicció per a avui)
+        "feedback": feedback.feedback_for_log(patient_id, log.date.isoformat(), log.fatigue),
     }
 
 
@@ -226,6 +234,9 @@ def predict_tomorrow(
     model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
     result = explain(model, row)
     result["what_if"] = what_if(model, row)
+    if sleep_tonight is None and not overrides:  # només la predicció "oficial", no les simulacions
+        feedback.record_prediction(patient_id, tomorrow.isoformat(), result["probability"], result["risk_level"],
+                                   [r["text"] for r in result["reasons"]], result["personalization_days"])
     return {
         "date": tomorrow.isoformat(),
         "based_on_log_date": last["date"],
@@ -281,6 +292,22 @@ def triggers(patient_id: str):
     logs = db.query_df("SELECT date FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
     model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]) if len(logs) else "")
     return {"personalization_days": model.n_days, "triggers": model.sensitivities()}
+
+
+@app.get("/patients/{patient_id}/accuracy")
+def accuracy(patient_id: str, days: int = Query(30, ge=1, le=365)):
+    """Com encerta l'app amb aquesta persona: prediccions guardades vs com s'ha sentit."""
+    _require_patient(patient_id)
+    return feedback.accuracy(patient_id, days=days)
+
+
+@app.get("/patients/{patient_id}/perceived-triggers")
+def perceived_triggers(patient_id: str):
+    """El que la persona creu que l'afecta vs el que diuen les seves dades (no entra al model)."""
+    _require_patient(patient_id)
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
+    model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]) if len(logs) else "")
+    return perceived.compare(logs, model.sensitivities())
 
 
 @app.get("/patients/{patient_id}/expenses")
@@ -382,6 +409,8 @@ def clinician_summary(patient_id: str, days: int = 90):
         "weekly": weekly,
         "symptom_counts": symptoms[symptoms != ""].value_counts().to_dict(),
         "triggers": triggers(patient_id)["triggers"],
+        "perceived_vs_model": perceived_triggers(patient_id),
+        "accuracy": feedback.accuracy(patient_id, days=30),
     }
 
 

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS daily_logs (
     activity INTEGER NOT NULL,     -- 0-10
     symptoms TEXT DEFAULT '',      -- llista separada per comes
     new_symptom_over_24h INTEGER DEFAULT 0,
+    perceived_triggers TEXT DEFAULT '',  -- què creu la persona que l'ha afectat (separat per comes)
     PRIMARY KEY (patient_id, date)
 );
 CREATE TABLE IF NOT EXISTS expenses (
@@ -68,7 +69,21 @@ CREATE TABLE IF NOT EXISTS external_predictions (
     received_at TEXT,
     PRIMARY KEY (patient_id, target_date, model)
 );
+-- Prediccions que ha fet el NOSTRE model (per comparar-les amb com s'ha sentit la persona)
+CREATE TABLE IF NOT EXISTS prediction_log (
+    patient_id TEXT NOT NULL,
+    target_date TEXT NOT NULL,     -- dia que es prediu
+    made_on TEXT NOT NULL,         -- dia que es va fer la predicció
+    probability REAL NOT NULL,     -- 0-1, fatiga alta aquell dia
+    risk_level TEXT NOT NULL,
+    reasons TEXT,                  -- JSON: llista de textos
+    personalization_days INTEGER,
+    PRIMARY KEY (patient_id, target_date)
+);
 """
+
+# Columnes afegides després de la primera versió: s'afegeixen a les BD antigues
+MIGRATIONS = [("daily_logs", "perceived_triggers", "TEXT DEFAULT ''")]
 
 
 @contextmanager
@@ -86,13 +101,17 @@ def init_db(path=None) -> None:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     with connect(path) as con:
         con.executescript(SCHEMA)
+        for table, column, decl in MIGRATIONS:
+            cols = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 
 def load_synthetic(tables: dict[str, pd.DataFrame], path=None, seed_consents: bool = True) -> None:
     """Carrega el dataset sintètic a la BD (esborra el que hi hagués)."""
     init_db(path)
     with connect(path) as con:
-        for t in ["patients", "daily_logs", "expenses", "aid_applications", "consents"]:
+        for t in ["patients", "daily_logs", "expenses", "aid_applications", "consents", "prediction_log"]:
             con.execute(f"DELETE FROM {t}")
         p = tables["patients"][["patient_id", "sex", "age", "edss"]].copy()
         p["latitude"], p["longitude"] = config.DEFAULT_LAT, config.DEFAULT_LON

@@ -21,6 +21,8 @@ Estados: `libre` · `en curso` · `hecho` · `bloqueado (motivo)`.
 | 14 | Semàfor de 7 dies (`/prediction/week`) — backend | Python | ia-joel | hecho |
 | 15 | Avaluació en ús real (son habitual) a `train.py` i corba d'aprenentatge | Python | ia-joel | hecho |
 | 16 | Pantalla/tarjeta del semàfor setmanal a l'app | Kotlin | compañero | libre (le toca) |
+| 17 | Backend "com t'has sentit": `feedback` a `POST /logs`, `/accuracy`, `/perceived-triggers` | Python | ia-joel | hecho |
+| 18 | App: targeta "Ahir et vam dir…" després de guardar + xips "Què creus que t'ha afectat?" + encert | Kotlin | compañero | libre (le toca) |
 
 ## Reparto (2026-12-12)
 

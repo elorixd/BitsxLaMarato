@@ -68,6 +68,16 @@ Principios: privacidad por diseño y modelos interpretables.
   Cifra honesta para el pitch. La curva de aprendizaje también está en uso real: 0,90 → 0,92.
 - 14 tests pasan (incluidos los de Oriol).
 
+## Novedades parte de IA (2026-12-12, ~15:00) — «¿Cómo te has sentido?»
+
+- Cada predicción oficial de mañana se guarda (`prediction_log`). Al registrar el día, `POST /logs` devuelve `feedback`
+  («Ahir vam preveure risc alt (72%) i avui has tingut un dia dur (8/10). Ho vam encertar.»).
+- `GET /patients/{id}/accuracy`: aciertos y, sobre todo, cuántos **días malos** avisó. Historial honesto de 30 días generado al arrancar.
+- Chips «¿Qué crees que te ha afectado?» (`perceived_triggers` en el log). No entran al modelo: `GET /perceived-triggers`
+  compara creencia vs datos. P001 cree que le afecta el estrés y sus datos dicen que no (demo).
+- `clinician-summary` incluye `perceived_vs_model` y `accuracy` (modo Metge).
+- 26 tests pasan (incluidos los de Oriol).
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.
