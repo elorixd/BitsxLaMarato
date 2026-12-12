@@ -16,7 +16,9 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from . import db
+import pandas as pd
+
+from . import config, db
 
 DEMO_PATIENT = "P001"
 AID_PENDING_DAYS = 240  # ~8 mesos esperant: 60 dies més que el termini legal
@@ -62,3 +64,35 @@ def set_aid_pending(today: date | None = None, path=None) -> None:
         (DEMO_PATIENT, req),
         path=path,
     )
+
+
+def clean_test_data(path=None, synthetic_dir=None) -> dict:
+    """Treu de P001 el que s'ha afegit provant l'app, per deixar la demo neta.
+
+    - Registres diaris: es tornen a posar els sintètics originals (data/synthetic/daily_logs.csv),
+      de manera que desapareixen els registres de prova i els dies modificats.
+    - Despeses afegides des de l'app (source != 'sintetic'): s'esborren.
+    - Consentiments: tots activats (cal 'compartir amb l'equip clínic' per a la demo del metge).
+    - Historial de prediccions: s'esborra (scripts/demo_reset el torna a calcular).
+    Retorna quantes files s'han tocat de cada cosa.
+    """
+    out = {"logs_restored": 0, "expenses_removed": 0}
+    csv = (synthetic_dir or config.DATA_DIR / "synthetic") / "daily_logs.csv"
+    if csv.exists():
+        logs = pd.read_csv(csv, dtype={"symptoms": str, "perceived_triggers": str})
+        logs = logs[logs["patient_id"] == DEMO_PATIENT].fillna({"symptoms": "", "perceived_triggers": ""})
+        db.execute("DELETE FROM daily_logs WHERE patient_id = ?", (DEMO_PATIENT,), path=path)
+        with db.connect(path) as con:
+            logs.to_sql("daily_logs", con, if_exists="append", index=False)
+        out["logs_restored"] = len(logs)
+    n = db.query_df("SELECT COUNT(*) AS n FROM expenses WHERE patient_id = ? AND source != 'sintetic'",
+                    (DEMO_PATIENT,), path=path)["n"].iloc[0]
+    db.execute("DELETE FROM expenses WHERE patient_id = ? AND source != 'sintetic'", (DEMO_PATIENT,), path=path)
+    out["expenses_removed"] = int(n)
+    db.execute(
+        "INSERT OR REPLACE INTO consents (patient_id, personal_use, share_with_clinician, research_anonymized,"
+        " environmental_location, updated_at) VALUES (?, 1, 1, 1, 1, datetime('now'))",
+        (DEMO_PATIENT,), path=path,
+    )
+    db.execute("DELETE FROM prediction_log WHERE patient_id = ?", (DEMO_PATIENT,), path=path)
+    return out

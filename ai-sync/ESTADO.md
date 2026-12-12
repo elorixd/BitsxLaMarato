@@ -109,6 +109,7 @@ Principios: privacidad por diseño y modelos interpretables.
   Se aplica al generar la BD (antes del backfill). Las **predicciones siguen siendo honestas**: se recalculan con `feedback.backfill`.
 - Resultado en `/accuracy`: «ha encertat 25 de 26 dies. Dels 3 dies dolents, en va avisar 2» (antes: el único día malo, sin avisar).
 - BD existente: `python -m scripts.demo_reset` (no hace falta borrar `data/`).
+  **Antes de la demo**: `demo_reset` también limpia lo añadido probando la app (registros y gastos de prueba, consentimientos) de P001.
 
 ## Rediseño visual de la app (ia-joel, 2026-12-12 ~15:40)
 
