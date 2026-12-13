@@ -6,7 +6,7 @@ entren al model: les COMPAREM amb les sensibilitats apreses
 (PersonalModel.sensitivities()) per generar missatges per al pacient i el metge:
 
 - coincideix   : la persona ho marca sovint i el model també hi veu efecte
-- infravalorat : el model hi veu efecte però la persona gairebé mai ho marca
+- infravalorat : el model hi veu efecte però la persona ho marca poc (< OFTEN_PCT dels dies dolents)
 - sobrevalorat : la persona ho marca sovint però el model no hi veu gaire efecte
 - poc_rellevant: ni una cosa ni l'altra
 """
@@ -32,6 +32,7 @@ TRIGGERS: dict[str, tuple[str, list[str]]] = {
 BAD_DAY_THRESHOLD = config.HIGH_FATIGUE_THRESHOLD - 1
 
 OFTEN_PCT = 30.0  # "ho marca sovint": >= 30% dels dies dolents
+RARELY_PCT = 10.0  # "gairebé mai": < 10% dels dies dolents (entre 10% i 30% donem el % exacte)
 STRONG_EFFECT = 1.5  # el model hi veu efecte clar: multiplica el risc x1,5 o més
 WEAK_EFFECT = 1.5  # per sota d'això, l'efecte és feble (mateix llindar que STRONG_EFFECT: no hi ha zona grisa)
 
@@ -73,11 +74,18 @@ def _sentence(item: dict) -> str:
             effect = f"el teu risc passa del {100 * item['risk_usual']:.0f}% al {100 * item['risk_with_change']:.0f}%"
         else:
             effect = f"{_fmt_mult(item['model_odds_multiplier'])} el risc"
-        return f"Les teves dades diuen que {noun} {afecta} força ({effect}), però gairebé mai {pron}."
+        pct = float(item.get("perceived_pct") or 0.0)
+        if pct <= 0:
+            freq = f"no {pron} mai"
+        elif pct < RARELY_PCT:
+            freq = f"gairebé mai {pron} ({pct:.0f}% dels dies dolents)"
+        else:
+            freq = f"només {pron} el {pct:.0f}% dels dies dolents"
+        return f"Les teves dades diuen que {noun} {afecta} força ({effect}), però {freq}."
     if agree == "sobrevalorat":
         hi = "hi tenen" if key in _PLURAL else "hi té"
         return (f"Sovint assenyales {noun} ({item['perceived_pct']:.0f}% dels dies dolents), "
-                f"però a les teves dades no {hi} gaire efecte.")
+                f"però a les teves dades no {hi} gaire efecte en com et trobes l'endemà.")
     return f"Coincidim: {noun} {afecta} i tu també ho notes."
 
 

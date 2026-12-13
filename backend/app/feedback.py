@@ -4,7 +4,9 @@ Desem cada predicció que fa el NOSTRE model (taula prediction_log) i, quan la
 persona registra la fatiga d'aquell dia, la comparem amb el que vam preveure.
 També calculem un resum d'encerts personal (quantes vegades l'app l'encerta amb tu).
 
-  - Dia dolent previst: probabilitat >= HIGH_RISK_PROB (0,5).
+  - Dia dolent previst: risc "alt" (probabilitat >= HIGH_RISK_PROB = límit inferior de "alt"
+    a config.RISK_LEVELS, 0,60). Així el missatge ("vam preveure risc moderat") i el resultat
+    (encert / falsa alarma) no es contradiuen mai.
   - Dia dolent real:    fatiga >= config.HIGH_FATIGUE_THRESHOLD.
 
 backfill() omple l'historial amb prediccions HONESTES (només amb la informació
@@ -21,7 +23,18 @@ from . import config, db
 from .features import build_training_table, with_assumed_sleep
 from .model import PersonalModel, PopulationModel, explain
 
-HIGH_RISK_PROB = 0.5  # a partir d'aquí comptem que vam preveure un "dia dolent"
+def _level_lower_bound(level: str) -> float:
+    """Probabilitat a partir de la qual model.risk_level() retorna `level` (config.RISK_LEVELS)."""
+    lower = 0.0
+    for upper, name in config.RISK_LEVELS:
+        if name == level:
+            return lower
+        lower = upper
+    raise ValueError(f"Nivell de risc desconegut: {level}")
+
+
+# A partir d'aquí comptem que vam preveure un "dia dolent": el mateix llindar que el nivell "alt"
+HIGH_RISK_PROB = _level_lower_bound("alt")
 PERSONAL_RETRAIN_EVERY = 1  # backfill: re-entrenem el model personal cada N dies (1 = cada dia)
 
 

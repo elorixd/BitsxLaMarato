@@ -101,7 +101,7 @@ Hem triat a propòsit variables **simples i amb significat clínic**, perquè ca
 Tot implementat amb **numpy** (unes 200 línies), sense caixes negres.
 
 1. **Model poblacional.** Regressió logística amb **totes** les persones (variables estandarditzades, petita regularització L2, ajust per Newton-Raphson). Serveix per a qui acaba de començar (*cold start*). Es desa a `backend/data/population_model.json`.
-2. **Model personal.** Regressió logística amb **les dades d'una sola persona**, però **regularitzada cap al model poblacional** (penalització `λ·‖w − w_poblacional‖²`, amb `λ = 15`, `PERSONAL_PRIOR_STRENGTH`). Amb pocs dies s'assembla al poblacional; amb molts dies aprèn el seu propi patró. Amb 0 dies és **exactament** el poblacional (hi ha un test que ho comprova). A l'API es **re-entrena sol** cada vegada que hi ha un registre nou.
+2. **Model personal.** Regressió logística amb **les dades d'una sola persona**, però **regularitzada cap al model poblacional** (penalització `λ·‖w − w_poblacional‖²`, amb `λ = 8`, `PERSONAL_PRIOR_STRENGTH`, ajustat amb la corba d'aprenentatge). Amb pocs dies s'assembla al poblacional; amb molts dies aprèn el seu propi patró. Amb 0 dies és **exactament** el poblacional (hi ha un test que ho comprova). A l'API es **re-entrena sol** cada vegada que hi ha un registre nou.
 3. **Explicació.** Com que el model és lineal en log-odds, l'aportació de cada factor és:
 
    **aportació = pes personal × (valor de demà − valor habitual de la persona)**
@@ -109,6 +109,7 @@ Tot implementat amb **numpy** (unes 200 línies), sense caixes negres.
    on el *valor habitual* és la **mediana** de la persona (la seva línia base). Els 3 factors amb aportació positiva més gran (> 0.10) són els **motius**; els 3 amb aportació negativa més gran són els **factors protectors**. Cada un es tradueix a una frase (`describe`).
 4. **Nivell de risc.** `baix` si p < 0.30, `moderat` si 0.30 ≤ p < 0.60, `alt` si p ≥ 0.60 (`RISK_LEVELS` a `config.py`).
 5. **Desencadenants personals** (`sensitivities`). Per a cada factor, quant **multiplica les odds** un canvi típic ("fer 4 °C més de calor", "dormir 2 hores menys"...), per a la persona i per a la mitjana. Això és el que veu la persona com "els teus desencadenants vs la mitjana".
+6. **Restriccions de signe clíniques** (`NONNEG_FEATURES`). Calor, canvis bruscos de temps, poc son, estrès, sobreesforç i fatiga d'avui **mai** poden fer baixar el risc: el seu pes ha de ser ≥ 0 (Newton projectat). Sense això, amb poques dades el model personal podia aprendre un signe al revés per atzar i el simulador deia coses absurdes ("si dorms menys, et trobaràs millor"). Humitat, pressió i hores de llum es deixen lliures. La restricció **no canvia** l'AUC (0,957), ni la calibració (ECE 0,019), ni la corba d'aprenentatge, i el simulador passa a ser coherent per als 60 pacients.
 
 ## 6. Avaluació (`backend/scripts/train.py`)
 
@@ -124,6 +125,14 @@ Finalment s'entrena el model poblacional amb **totes** les dades, es desa i s'im
 
 Executeu `python -m scripts.train` i apunteu els números reals per a les diapositives (canvien segons la meteo descarregada).
 
+### 6.1 Validació (12/12/2026)
+
+- **Reproduïble**: baseline 0,900 · poblacional 0,928 · personal 0,959 (0,957 en ús real, sense saber el son d'aquesta nit) · ECE 0,019 · correlació calor apresa vs real 0,89 · pseudobrot 0,93 (només calor: 0,82). Sense fuites de dades.
+- **Xifra honesta per al pitch: l'AUC dins de cada persona** (distingeix els seus dies bons dels dolents): **0,92 vs 0,82** del baseline. L'AUC "agrupat" (0,96) també premia distingir persones i estacions.
+- Avís de risc **alt** (p ≥ 0,6): precisió 0,90, sensibilitat 0,73. 9 de 60 persones, de risc baix, gairebé mai arriben a "alt".
+- **Més dades sintètiques no ajuden**: de 60 a 480 pacients, 0 de millora; de 2 a 4 anys d'història, +0,01. El model ja és a ~0,01 del sostre teòric d'aquestes dades. Un model més complex (interaccions, boosting) no millora.
+- **El que més aportaria**: dades **reals** (30-60 pacients ja servirien), **millor mesura** (un error de ±2 punts a la fatiga costa 10 vegades més que perdre la meitat dels dies), **sensors** (son, passos, temperatura corporal) i saber què té **previst demà** la persona.
+
 ## 7. Limitacions (cal dir-les al pitch)
 
 - **Dades sintètiques.** Els resultats demostren que el **mètode** funciona i és interpretable, **no** que la predicció sigui clínicament vàlida. Cal validar-ho amb dades reals (p. ex. BRAINTEASER) i amb un estudi prospectiu.
@@ -132,6 +141,7 @@ Executeu `python -m scripts.train` i apunteu els números reals per a les diapos
 - **No és un producte sanitari.** És orientatiu i no substitueix el criteri de l'equip clínic.
 - **No distingeix un brot real d'un pseudobrot.** Per això, davant d'un símptoma nou de més de 24 h, l'app **no prediu i deriva** a l'equip d'EM.
 - **Autoregistre**: la fatiga és subjectiva i hi ha dies sense registre (adherència 72–97%).
+- **Estrès**: al generador, l'estrès afecta la fatiga **del mateix dia**, però per predir demà només coneixem l'estrès d'avui. Per això el model hi veu poc efecte l'endemà per a la majoria de persones (correlació amb el real 0,52). Amb dades reals caldria preguntar per l'estrès o l'esforç **previst** per a demà.
 - **Costos**: les quantitats i el valor de 10 €/h de les cures informals són **suposicions** (a `config.py`), basades en ordres de magnitud de la literatura, no en dades de famílies reals.
 
 ## 8. Referències

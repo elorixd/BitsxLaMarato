@@ -42,6 +42,9 @@ def predict_week(model: PersonalModel, logs: pd.DataFrame, weather: pd.DataFrame
     w = w.set_index("date").sort_index()
     usual = usual_day(logs)
     last_log = logs.iloc[-1].to_dict()
+    last_date = pd.to_datetime(last_log["date"]).date()
+    # Demà es calcula amb l'últim registre: diem si és el d'avui o un de més antic
+    last_label = "registre d'avui" if last_date == today else f"últim registre ({last_date:%d/%m})"
 
     out = []
     for k in range(1, days + 1):
@@ -50,13 +53,14 @@ def predict_week(model: PersonalModel, logs: pd.DataFrame, weather: pd.DataFrame
         if d not in w.index or prev not in w.index:
             break  # no hi ha previsió tan llunyana
         if k == 1:
-            state, based_on = last_log, "registre d'avui"
+            state, based_on = last_log, last_label
         else:
             state, based_on = usual, "dia habitual"
         last3 = [float(w.loc[x, "tmax"]) for x in (d - timedelta(days=i) for i in (1, 2, 3)) if x in w.index]
         row = build_prediction_row(state, w.loc[prev].to_dict(), w.loc[d].to_dict(), last3,
                                    sleep_tonight=usual["sleep_hours"])
-        e = explain(model, row, top=2)
+        # Només el primer dia fa servir el registre: si no és d'avui, els motius no poden dir "avui"
+        e = explain(model, row, top=2, log_is_today=k > 1 or last_date == today)
         out.append({
             "date": d.isoformat(),
             "weekday": WEEKDAYS_CA[d.weekday()],
@@ -87,7 +91,9 @@ def plan(days: list[dict]) -> dict:
         msg = f"Setmana tranquil·la: no es preveu cap dia de risc alt. Els millors dies: {best_names}."
     else:
         worst = max(risky, key=lambda d: d["probability"])
-        why = worst["weather_reasons"][0] if worst["weather_reasons"] else "el teu patró habitual"
+        # Primer la meteo (és el que canvia d'un dia a l'altre); si no n'hi ha, el motiu personal
+        # (només el primer dia, que es calcula amb el registre: p. ex. "fatiga d'avui alta")
+        why = (worst["weather_reasons"] or worst["reasons"] or ["el teu patró habitual"])[0]
         why = why[0].lower() + why[1:]
         if len(risky) == len(days):  # tota la setmana és de risc (p. ex. onada de calor)
             msg = (f"Setmana exigent: tots els dies tenen risc. El pitjor, {worst['weekday']} ({why}). "

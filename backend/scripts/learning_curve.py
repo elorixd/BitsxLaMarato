@@ -5,6 +5,9 @@
 Disseny honest:
   - Els pacients es divideixen en 2 grups. El model poblacional s'entrena amb un
     grup i s'avalua amb l'altre (així el pacient avaluat és "nou" per al model).
+    A més, només amb les files de l'altre grup que ja es coneixien quan comença
+    el test del pacient (target_date <= primer dia de test): no veu el mateix
+    període de calendari (p. ex. l'estiu) que estem avaluant.
   - Per a cada pacient, el test és sempre el 25% final dels seus dies.
   - El model personal s'entrena només amb els N PRIMERS dies de registre
     (N = 0, 3, 7, 14, ...). N = 0 és el model poblacional (arrencada en fred).
@@ -42,7 +45,8 @@ def evaluate(table: pd.DataFrame, seed: int = 0) -> dict:
     base_pp, pop_pp, base_pool = [], [], ([], [])
     for k in range(2):
         test_ids, train_ids = folds[k], folds[1 - k]
-        pop = PopulationModel.train(table[table["patient_id"].isin(train_ids)])
+        others = table[table["patient_id"].isin(train_ids)]
+        pops: dict = {}  # model poblacional per data de tall (molts pacients la comparteixen)
         for pid in test_ids:
             g = table[table["patient_id"] == pid]
             cut = int(len(g) * 0.75)
@@ -50,6 +54,10 @@ def evaluate(table: pd.DataFrame, seed: int = 0) -> dict:
             y = test["y"].to_numpy()
             if y.min() == y.max():
                 continue  # sense dies bons i dolents al test, l'AUC no està definida
+            t0 = test["date"].min()  # el vespre del primer dia de test només es coneix target_date <= t0
+            if t0 not in pops:
+                pops[t0] = PopulationModel.train(others[others["target_date"] <= t0])
+            pop = pops[t0]
             base = test["fatigue_today"].to_numpy(float)
             base_pp.append(auc(y, base))
             base_pool[0].append(y)

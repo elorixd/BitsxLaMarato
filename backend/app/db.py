@@ -115,7 +115,8 @@ def load_synthetic(tables: dict[str, pd.DataFrame], path=None, seed_consents: bo
     """Carrega el dataset sintètic a la BD (esborra el que hi hagués)."""
     init_db(path)
     with connect(path) as con:
-        for t in ["patients", "daily_logs", "expenses", "aid_applications", "consents", "prediction_log"]:
+        for t in ["patients", "daily_logs", "expenses", "aid_applications", "consents", "prediction_log",
+                  "external_predictions"]:
             con.execute(f"DELETE FROM {t}")
         p = tables["patients"][["patient_id", "sex", "age", "edss"]].copy()
         p["latitude"], p["longitude"] = config.DEFAULT_LAT, config.DEFAULT_LON

@@ -90,6 +90,9 @@ _COLUMNS = [
 
 ENV_COLUMNS = [c[0] for c in _COLUMNS if c[1] == "entorn"]
 ENV_FEATURES = ["heat", "temp_jump", "cold_drop", "humidity", "pressure_change", "daylight"]
+# KPI del visor "dies de calor (≥ 28 °C)" (calor intensa). No és el mateix llindar que el model:
+# la variable "heat" comença a comptar a partir de features.HEAT_BASE_C (24 °C).
+HOT_DAY_C = 28.0
 _EXPORT_ORDER = [c[0] for c in _COLUMNS if c[0] not in ("day_index",)] + [
     f for f in FEATURES if f not in {c[0] for c in _COLUMNS}]  # p. ex. "humidity" (feature de demà)
 
@@ -311,5 +314,5 @@ def summarize(days: list[dict]) -> dict:
         "mean_stress": mean("stress"),
         "mean_activity": mean("activity"),
         "possible_brot_days": sum(1 for d in logged if d["pacient"]["new_symptom_over_24h"]),
-        "hot_days": sum(1 for e in env if e["tmax"] >= 28),
+        "hot_days": sum(1 for e in env if e["tmax"] >= HOT_DAY_C),  # dies amb tmax >= 28 °C
     }

@@ -6,8 +6,11 @@ Des de l'emulador d'Android, el backend és a http://10.0.2.2:8000
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
+import hashlib
 import json
+import threading
 from datetime import date, timedelta
 from functools import lru_cache
 from typing import Literal
@@ -16,7 +19,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from . import config, cost, db, demo, feedback, perceived, uhthoff
+from . import config, cost, db, demo, feedback, perceived, trend, uhthoff
 from .features import build_prediction_row, build_training_table
 from .model import PersonalModel, PopulationModel, _with, explain, what_if
 from .weather import get_weather, tomorrow_forecast
@@ -34,6 +37,7 @@ def bootstrap() -> None:
         synth.save(tables)
         db.load_synthetic(tables)
         demo.apply_scenario()  # mala ratxa guionitzada de P001 (abans del backfill de prediccions)
+        demo.apply_trend_scenario()  # empitjorament gradual de P003 (alerta de tendència per al metge)
     db.init_db()
     if not config.MODEL_PATH.exists():
         train_population().save()
@@ -61,10 +65,36 @@ def population() -> PopulationModel:
     return PopulationModel.load()
 
 
+# Columnes de daily_logs que entren als models (la resta, p. ex. perceived_triggers, no hi compten)
+_KEY_COLS = ["date", "fatigue", "sleep_hours", "stress", "activity", "symptoms", "new_symptom_over_24h"]
+
+
+def _logs_key(logs: pd.DataFrame) -> str:
+    """Empremta del contingut dels registres (per a la clau de la caché dels models).
+
+    Canvia si canvia QUALSEVOL valor, encara que el nombre de dies i l'última data siguin els mateixos:
+    tornar a registrar el mateix dia (INSERT OR REPLACE) o el demo_reset que reescriu l'escenari.
+    """
+    if logs.empty:
+        return ""
+    cols = [c for c in _KEY_COLS if c in logs.columns]
+    df = logs.sort_values("date")[cols].astype(str)
+    h = pd.util.hash_pandas_object(df, index=False).to_numpy()
+    return hashlib.blake2b(h.tobytes(), digest_size=12).hexdigest()
+
+
+def _model_key(patient_id: str, logs: pd.DataFrame) -> tuple:
+    """Arguments de personal_model / uhthoff_model per a aquests registres (ja filtrats per as_of si cal)."""
+    return patient_id, len(logs), str(logs["date"].max()) if len(logs) else "", _logs_key(logs)
+
+
 @lru_cache(maxsize=256)
-def personal_model(patient_id: str, n_logs: int, last_date: str) -> PersonalModel:
-    """Es re-entrena automàticament quan hi ha registres nous (clau de la caché)."""
-    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ?", (patient_id,))
+def personal_model(patient_id: str, n_logs: int, last_date: str, logs_key: str) -> PersonalModel:
+    """Es re-entrena automàticament quan canvien els registres (clau de la caché: _model_key).
+
+    Només fa servir registres fins a last_date: així el mode demo (?as_of=) no veu dades del futur.
+    """
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date <= ?", (patient_id, last_date))
     if len(logs) < 2:
         return PersonalModel.train(population(), pd.DataFrame())
     table = build_training_table(logs, weather_for(logs))
@@ -77,17 +107,48 @@ def uhthoff_population() -> PopulationModel:
 
 
 @lru_cache(maxsize=256)
-def uhthoff_model(patient_id: str, n_logs: int, last_date: str) -> PersonalModel:
-    """Model personal de pseudobrot (mateixa idea que personal_model)."""
-    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ?", (patient_id,))
+def uhthoff_model(patient_id: str, n_logs: int, last_date: str, logs_key: str) -> PersonalModel:
+    """Model personal de pseudobrot (mateixa idea que personal_model, també fins a last_date)."""
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date <= ?", (patient_id, last_date))
     if len(logs) < 2:
         return uhthoff.personal(uhthoff_population(), pd.DataFrame())
     return uhthoff.personal(uhthoff_population(), uhthoff.build_table(logs, weather_for(logs)))
 
 
+@lru_cache(maxsize=512)
+def _trend_cached(patient_id: str, window: int, logs_key: tuple, today: date) -> dict:
+    """Alerta de canvi de tendència (app/trend.py). logs_key canvia si canvia qualsevol registre.
+
+    today forma part de la clau: si la persona deixa de registrar, l'alerta caduca (trend.STALE_DAYS).
+    """
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
+    if len(logs) < 2:
+        return trend.detect(logs, pd.DataFrame(), population(), window=window)  # "encara no hi ha prou dades"
+    return trend.detect(logs, weather_for(logs), population(), window=window, now=today)
+
+
+def trend_for(patient_id: str, window: int = 21) -> dict:
+    """Mateix dict que trend.detect; en caché per pacient i estat dels seus registres (~40 ms la primera vegada)."""
+    k = db.query_df(
+        "SELECT COUNT(*) AS n, MAX(date) AS last, SUM(fatigue) AS f, SUM(sleep_hours) AS s, SUM(stress) AS st,"
+        " SUM(activity) AS a FROM daily_logs WHERE patient_id = ?", (patient_id,)).iloc[0]
+    key = tuple(None if pd.isna(v) else (str(v) if i == 1 else round(float(v), 2)) for i, v in enumerate(k))
+    return copy.deepcopy(_trend_cached(patient_id, int(window), key, date.today()))
+
+
 @app.on_event("startup")
 def _startup() -> None:
     bootstrap()
+    # La llista del metge calcula l'alerta de tendència de cada pacient: l'escalfem en segon pla
+    threading.Thread(target=_warm_trend_cache, daemon=True).start()
+
+
+def _warm_trend_cache() -> None:
+    try:
+        for pid in db.query_df("SELECT patient_id FROM consents WHERE share_with_clinician = 1")["patient_id"]:
+            trend_for(pid)
+    except Exception as exc:  # només és una optimització
+        print(f"[trend] no s'ha pogut escalfar la caché: {exc}")
 
 
 # ---------------------------------------------------------------- esquemes
@@ -260,8 +321,10 @@ def predict_tomorrow(
     if overrides:
         row = _with(row, **overrides)
 
-    model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
-    result = explain(model, row)
+    mkey = _model_key(patient_id, logs)
+    model = personal_model(*mkey)
+    # Si l'últim registre no és d'avui, els motius personals no poden dir "avui"
+    result = explain(model, row, log_is_today=str(last["date"]) == today.isoformat())
     result["what_if"] = what_if(model, row)
     if sleep_tonight is None and not overrides and viewer == "patient":  # només la predicció "oficial", no les simulacions
         feedback.record_prediction(patient_id, tomorrow.isoformat(), result["probability"], result["risk_level"],
@@ -271,7 +334,7 @@ def predict_tomorrow(
         "based_on_log_date": last["date"],
         "prediction": result,
         # Risc de pseudobrot (fenomen d'Uhthoff): empitjorament temporal amb la calor (<24 h)
-        "pseudobrot": uhthoff.predict(uhthoff_model(patient_id, len(logs), str(logs["date"].iloc[-1])), row),
+        "pseudobrot": uhthoff.predict(uhthoff_model(*mkey), row),
         "weather_tomorrow": {k: (round(w_tomorrow[k], 1) if k != "source" else w_tomorrow[k])
                              for k in ["tmax", "tmin", "humidity", "pressure", "daylight_h", "source"]},
         "assumptions": {
@@ -291,12 +354,15 @@ def predict_week_endpoint(
     days: int = Query(7, ge=1, le=7),
     as_of: dt.date | None = Query(None, description="Mode demo: fes com si avui fos aquesta data "
                                                      "(meteo històrica real), p. ex. 2026-07-10"),
+    viewer: Literal["patient", "clinician"] = "patient",
 ):
     """Semàfor dels propers dies amb la previsió meteo real, per planificar la setmana.
 
     Demà es calcula amb el registre d'avui; la resta de dies, amb el dia habitual de la persona.
+    viewer=clinician: cal consentiment (403 si no n'hi ha).
     """
     _require_patient(patient_id)
+    _require_clinician_consent(patient_id, viewer)
     logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
     if as_of is not None:
         logs = logs[pd.to_datetime(logs["date"]).dt.date <= as_of]
@@ -305,8 +371,9 @@ def predict_week_endpoint(
     alert = _clinical_alert(logs, today=as_of)
     if alert:
         return {"days": [], "clinical_alert": alert}
-    model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
-    model_u = uhthoff_model(patient_id, len(logs), str(logs["date"].iloc[-1]))
+    mkey = _model_key(patient_id, logs)
+    model = personal_model(*mkey)
+    model_u = uhthoff_model(*mkey)
     if as_of is None:
         weather = tomorrow_forecast(days_ahead=days)
     else:
@@ -322,8 +389,8 @@ def triggers(patient_id: str, viewer: Literal["patient", "clinician"] = "patient
     """Els teus desencadenants: com t'afecta cada factor, comparat amb la mitjana."""
     _require_patient(patient_id)
     _require_clinician_consent(patient_id, viewer)
-    logs = db.query_df("SELECT date FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
-    model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]) if len(logs) else "")
+    logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
+    model = personal_model(*_model_key(patient_id, logs))
     return {"personalization_days": model.n_days, "triggers": model.sensitivities()}
 
 
@@ -339,8 +406,25 @@ def perceived_triggers(patient_id: str):
     """El que la persona creu que l'afecta vs el que diuen les seves dades (no entra al model)."""
     _require_patient(patient_id)
     logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))
-    model = personal_model(patient_id, len(logs), str(logs["date"].iloc[-1]) if len(logs) else "")
+    model = personal_model(*_model_key(patient_id, logs))
     return perceived.compare(logs, model.sensitivities())
+
+
+@app.get("/patients/{patient_id}/trend")
+def trend_endpoint(
+    patient_id: str,
+    viewer: Literal["patient", "clinician"] = "patient",
+    window: int = Query(21, ge=7, le=56, description="Dies de la finestra que es compara (per defecte, 3 setmanes)"),
+):
+    """Canvi de tendència: les últimes setmanes, et trobes pitjor del que esperaria el teu model?
+
+    Compara els dies dolents observats amb els que el model personal (entrenat només amb els dies
+    d'ABANS de la finestra) espera pel temps, el son, l'estrès i l'activitat (CUSUM dels residus).
+    Nivells: consultar / observar / cap. No és un diagnòstic. viewer=clinician: cal consentiment.
+    """
+    _require_patient(patient_id)
+    _require_clinician_consent(patient_id, viewer)
+    return trend_for(patient_id, window)
 
 
 @app.get("/patients/{patient_id}/expenses")
@@ -425,7 +509,8 @@ def set_consent(patient_id: str, c: ConsentIn):
 
 
 @app.get("/patients/{patient_id}/clinician-summary")
-def clinician_summary(patient_id: str, days: int = 90, viewer: Literal["patient", "clinician"] = "clinician"):
+def clinician_summary(patient_id: str, days: int = Query(90, ge=1, le=730),
+                      viewer: Literal["patient", "clinician"] = "clinician"):
     """Resum per a la consulta. El metge només el veu si la persona ho ha consentit.
 
     Transparència: la persona sempre pot veure el seu propi resum (viewer=patient), el mateix que veu el metge.
@@ -433,7 +518,7 @@ def clinician_summary(patient_id: str, days: int = 90, viewer: Literal["patient"
     _require_patient(patient_id)
     if viewer == "clinician" and not _consent(patient_id)["share_with_clinician"]:
         raise HTTPException(403, "La persona no ha donat consentiment per compartir dades amb l'equip clínic")
-    since = (date.today() - timedelta(days=days)).isoformat()
+    since = (date.today() - timedelta(days=days - 1)).isoformat()   # exactament `days` dies, avui inclòs
     logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date >= ? ORDER BY date",
                        (patient_id, since))
     weekly = []
@@ -452,6 +537,8 @@ def clinician_summary(patient_id: str, days: int = 90, viewer: Literal["patient"
         "triggers": triggers(patient_id)["triggers"],
         "perceived_vs_model": perceived_triggers(patient_id),
         "accuracy": feedback.accuracy(patient_id, days=30),
+        # Canvi de tendència de les últimes 3 setmanes (el mateix que GET /patients/{id}/trend)
+        "trend": trend_for(patient_id),
     }
 
 

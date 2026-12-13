@@ -18,7 +18,19 @@ Mètode (interpretable, només numpy):
  4. A més, demanem un mínim de dies dolents observats a la finestra.
 No fem servir new_symptom_over_24h: això ja ho cobreix l'alerta clínica de main.py.
 
-Paràmetres per defecte ajustats amb scripts/eval_trend.py.
+Paràmetres per defecte ajustats amb scripts/eval_trend.py (60 pacients sintètics x 2 anys,
+~40.000 finestres de 21 dies, cada una amb el model personal entrenat només amb els dies anteriors):
+  k = 0.30, h = 2.0, h_watch = 1.0, min_bad = 4
+  - Progressions injectades (240; empitjorament gradual que temps/son/estrès/activitat no expliquen,
+    fins a +50% de probabilitat de dia dolent en 14 dies): 65% amb "consultar" en <= 20 dies
+    (mediana 15 dies des de l'inici).
+  - Brots sintètics (només 18: xifra orientativa): 61% amb "consultar" en <= 14 dies (mediana 3 dies),
+    sense fer servir el símptoma nou.
+  - Falses alarmes: ~1,0 episodi per pacient i any (8,5% dels dies sense brot amb "consultar";
+    5% dels dies en "observar"). Són ratxes de dies dolents que el model no explica (soroll i inèrcia
+    de la fatiga): per això el missatge és "comenta-ho a la visita", mai un diagnòstic.
+  Alternatives avaluades: més conservador (k=0.30, h=3.0) -> 0,77 episodis/any però només 33% de
+  progressions; més sensible (k=0.20, h=2.0) -> 80% de progressions però 1,2 episodis/any.
 """
 from __future__ import annotations
 
@@ -30,27 +42,35 @@ import pandas as pd
 from .features import build_training_table
 from .model import PersonalModel, PopulationModel
 
-# Ajustats amb scripts/eval_trend.py (veure docstring d'aquell script)
-DEFAULT_K = 0.25        # tolerància diària (en "dies dolents" de més)
-DEFAULT_H = 2.5         # llindar de CUSUM per a "consultar"
-DEFAULT_H_WATCH = 1.25  # llindar per a "observar"
+# Ajustats amb scripts/eval_trend.py (resultats al docstring del mòdul)
+DEFAULT_K = 0.30        # tolerància diària (en "dies dolents" de més)
+DEFAULT_H = 2.0         # llindar de CUSUM per a "consultar"
+DEFAULT_H_WATCH = 1.0   # llindar per a "observar"
 DEFAULT_MIN_BAD = 4     # mínim de dies dolents observats a la finestra per a "consultar"
 MIN_HISTORY = 30        # dies d'història (abans de la finestra) per poder comparar
+STALE_DAYS = 7          # si l'últim registre és més antic que això (respecte d'avui), no valorem l'evolució
 
 MESSAGES = {
-    "consultar": ("Les últimes {weeks} setmanes t'has trobat pitjor del que esperaríem pel temps, el son i "
+    "consultar": ("{period} t'has trobat pitjor del que esperaríem pel temps, el son i "
                   "l'activitat ({bad} dies dolents quan n'esperàvem {exp}). No vol dir res greu, però val la "
                   "pena comentar-ho amb el teu equip a la propera visita, o abans si et preocupa."),
     "observar": "Aquests dies estàs una mica pitjor del que esperaríem. Continuem observant.",
     "cap": "La teva evolució és la que esperaríem.",
     "sense_dades": "Encara no tenim prou dies registrats per comparar la teva evolució. Continua registrant!",
+    "sense_registres_recents": "Fa {days} dies que no hi ha registres: no podem valorar l'evolució.",
 }
 
 
-def _empty(window: int, message_key: str = "sense_dades") -> dict:
+def _period(window: int) -> str:
+    """"L'última setmana" / "Les últimes 3 setmanes" (inici del missatge de "consultar")."""
+    weeks = max(1, round(window / 7))
+    return "L'última setmana" if weeks == 1 else f"Les últimes {weeks} setmanes"
+
+
+def _empty(window: int, message_key: str = "sense_dades", **fmt) -> dict:
     return {"alert": False, "level": "cap", "days_worse": 0, "expected_bad_days": 0.0,
             "excess_bad_days": 0.0, "since": None, "window_days": window, "series": [],
-            "message": MESSAGES[message_key]}
+            "message": MESSAGES[message_key].format(**fmt)}
 
 
 def expected_series(table: pd.DataFrame, pop: PopulationModel, window: int = 21, today: date | None = None,
@@ -109,7 +129,7 @@ def detect_from_table(table: pd.DataFrame, pop: PopulationModel, window: int = 2
     dates, y, p = res
     level, series, start = decide(y, p, k, h, h_watch, min_bad)
     bad, expected = int(y.sum()), float(p.sum())
-    message = MESSAGES[level].format(weeks=max(1, round(window / 7)), bad=bad, exp=max(0, round(expected)))
+    message = MESSAGES[level].format(period=_period(window), bad=bad, exp=max(0, round(expected)))
     return {
         "alert": level == "consultar",
         "level": level,
@@ -125,17 +145,24 @@ def detect_from_table(table: pd.DataFrame, pop: PopulationModel, window: int = 2
 
 
 def detect(logs: pd.DataFrame, weather: pd.DataFrame, pop: PopulationModel, window: int = 21,
-           today: date | None = None, **params) -> dict:
+           today: date | None = None, now: date | None = None, **params) -> dict:
     """Alerta de canvi de tendència per a UN pacient.
 
     logs: registres diaris del pacient (columnes de daily_logs).
     weather: meteo que cobreixi les dates dels registres (p. ex. main.weather_for(logs)).
     pop: model poblacional (p. ex. main.population()).
+    today: final de la finestra (per defecte, l'últim registre).
+    now: data real d'avui (l'API hi passa date.today()). Si l'últim registre és de fa més de STALE_DAYS
+         dies, no valorem l'evolució: si no, qui deixa de registrar es quedaria amb una alerta antiga per sempre.
     params: k, h, h_watch, min_bad, min_history (veure detect_from_table).
     """
+    if today is not None and len(logs):
+        logs = logs[pd.to_datetime(logs["date"]).dt.date <= today]
     if len(logs) < 2:
         return _empty(window)
-    if today is not None:
-        logs = logs[pd.to_datetime(logs["date"]).dt.date <= today]
+    if now is not None:
+        gap = (now - max(pd.to_datetime(logs["date"]).dt.date)).days
+        if gap > STALE_DAYS:
+            return _empty(window, "sense_registres_recents", days=gap)
     table = build_training_table(logs, weather)
     return detect_from_table(table, pop, window=window, today=today, **params)

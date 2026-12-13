@@ -80,11 +80,13 @@ def test_what_if_scenarios(table):
     scenarios = what_if(pers, row)
     assert scenarios, "hi hauria d'haver almenys un escenari"
     actions = {s["action"]: s for s in scenarios}
-    # Menys activitat i més son no poden pujar el risc; dormir menys no el pot baixar
-    if "activity_less" in actions:
-        assert actions["activity_less"]["delta"] <= 0
-    if "sleep_less" in actions:
-        assert actions["sleep_less"]["delta"] >= 0
+    # Només escenaris en el sentit esperat: menys activitat / més son / menys estrès baixen el risc;
+    # dormir menys / més activitat el pugen
+    for s in scenarios:
+        if s["action"] in {"activity_less", "sleep_more", "stress_less"}:
+            assert s["delta"] < 0
+        else:
+            assert s["delta"] > 0
     assert all(0 <= s["probability"] <= 1 for s in scenarios)
 
 

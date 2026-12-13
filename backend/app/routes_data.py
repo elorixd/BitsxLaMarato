@@ -118,8 +118,21 @@ def clinician_patients():
             "high_fatigue_days_30d": int((g["fatigue"] >= config.HIGH_FATIGUE_THRESHOLD).sum()),
             # Avís perquè el metge ho vegi primer: possible brot recent
             "possible_brot_30d": bool((g["new_symptom_over_24h"] == 1).any()),
+            # Canvi de tendència de les últimes 3 setmanes (consultar / observar / cap), en caché
+            "trend_level": _trend_level(pid),
         })
-    return sorted(out, key=lambda r: (not r["possible_brot_30d"], -(r["high_fatigue_days_30d"] or 0)))
+    order = {"consultar": 0, "observar": 1}
+    return sorted(out, key=lambda r: (not r["possible_brot_30d"], order.get(r["trend_level"], 2),
+                                      -(r["high_fatigue_days_30d"] or 0)))
+
+
+def _trend_level(patient_id: str) -> str:
+    from .main import trend_for  # import tardà: main.py importa aquest mòdul al final
+    try:
+        return trend_for(patient_id)["level"]
+    except Exception as exc:  # un pacient amb dades estranyes no pot trencar la llista del metge
+        print(f"[trend] no s'ha pogut calcular la tendència de {patient_id}: {exc}")
+        return "cap"
 
 
 # ---------------------------------------------------------------- export per a IA

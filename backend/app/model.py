@@ -25,14 +25,32 @@ from .features import FEATURES
 
 PERSONAL_PRIOR_STRENGTH = 8.0  # com més gran, més s'assembla al poblacional (ajustat amb scripts/learning_curve.py)
 
+# Restriccions de signe clíniques: aquests factors MAI poden fer baixar el risc
+# (més calor, menys son, més estrès, sobreesforç, canvis bruscos de temps o més fatiga avui).
+# Sense aquesta restricció, amb poques dades el model pot aprendre un signe al revés per atzar
+# (p. ex. "si dorms menys, et trobaràs millor"), que seria absurd en el simulador "I si...?".
+# Humitat, pressió i hores de llum es deixen lliures: el seu efecte pot anar en tots dos sentits.
+NONNEG_FEATURES = ["heat", "temp_jump", "cold_drop", "sleep_deficit", "sleep_tonight_deficit",
+                   "stress", "overexertion", "fatigue_today"]
+
 
 def _sigmoid(z):
     return 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
 
 
+def _nonneg_mask(d: int) -> np.ndarray:
+    """Màscara (amb l'intercept a la posició 0) dels pesos que han de ser >= 0."""
+    mask = np.zeros(d, bool)
+    if d == len(FEATURES) + 1:
+        for f in NONNEG_FEATURES:
+            mask[1 + FEATURES.index(f)] = True
+    return mask
+
+
 def fit_logistic_with_cov(X: np.ndarray, y: np.ndarray, prior: np.ndarray | None = None, lam: float = 1.0,
-                          intercept_lam: float = 0.01, iters: int = 50,
-                          prior_cov: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+                          intercept_lam: float = 0.01, iters: int = 100,
+                          prior_cov: np.ndarray | None = None,
+                          nonneg: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Regressió logística MAP + covariància a posteriori (aproximació de Laplace).
 
     Penalització lam * ||w - prior||^2  <=>  prior gaussià N(prior, diag(1/(2*pen))).
@@ -41,19 +59,32 @@ def fit_logistic_with_cov(X: np.ndarray, y: np.ndarray, prior: np.ndarray | None
     Si es dona `prior_cov` (incertesa addicional del propi prior, p. ex. la del model
     poblacional), només s'usa per calcular la covariància final: precisió del prior =
     inv(diag(1/(2*pen)) + prior_cov). Els pesos (MAP) no canvien.
+
+    `nonneg`: màscara de pesos que han de ser >= 0 (restriccions de signe clíniques).
+    Per defecte, els de NONNEG_FEATURES. Es resol amb Newton projectat: els pesos que
+    toquen el límit i "voldrien" baixar es fixen a 0 i el pas es calcula amb la resta.
     """
     n, d = X.shape
     prior = np.zeros(d) if prior is None else prior
+    nonneg = _nonneg_mask(d) if nonneg is None else nonneg
     pen = np.full(d, lam)
     pen[0] = intercept_lam
     w = prior.copy()
+    w[nonneg] = np.maximum(w[nonneg], 0.0)
     for _ in range(iters):
         p = _sigmoid(X @ w)
         grad = X.T @ (p - y) + 2 * pen * (w - prior)
         H = (X * (p * (1 - p))[:, None]).T @ X + np.diag(2 * pen)
-        step = np.linalg.solve(H, grad)
-        w -= step
-        if np.max(np.abs(step)) < 1e-6:
+        # Conjunt actiu: pes a 0 que el gradient empeny cap a negatiu -> es queda a 0
+        active = nonneg & (w <= 1e-12) & (grad > 0)
+        free = ~active
+        step = np.zeros(d)
+        step[free] = np.linalg.solve(H[np.ix_(free, free)], grad[free])
+        w_new = w - step
+        w_new[nonneg] = np.maximum(w_new[nonneg], 0.0)
+        moved = np.max(np.abs(w_new - w))
+        w = w_new
+        if moved < 1e-6:
             break
     p = _sigmoid(X @ w)
     H_data = (X * (p * (1 - p))[:, None]).T @ X
@@ -233,10 +264,10 @@ TYPICAL_CHANGE = {
     "temp_jump": (2.0, "Un canvi brusc de 5 °C d'un dia per l'altre"),
     "cold_drop": (2.0, "Una baixada sobtada de 6 °C (primers freds)"),
     "sleep_deficit": (2.0, "Haver dormit 2 hores menys la nit anterior"),
-    "sleep_tonight_deficit": (2.0, "Dormir 2 hores menys la nit abans"),
+    "sleep_tonight_deficit": (2.0, "Dormir 2 hores menys aquesta nit"),
     "stress": (3.0, "Un dia més estressant (+3 punts)"),
     "overexertion": (2.0, "Un dia de molta activitat (2 punts per sobre del normal)"),
-    "humidity": (20.0, "Més humitat (+20%)"),
+    "humidity": (20.0, "Més humitat (+20 punts, p. ex. del 60% al 80%)"),
     "pressure_change": (-5.0, "Una baixada de pressió atmosfèrica (-5 hPa)"),
 }
 NON_NEGATIVE = {"heat", "temp_jump", "cold_drop", "sleep_deficit", "sleep_tonight_deficit", "overexertion"}
@@ -249,22 +280,42 @@ def risk_level(p: float) -> str:
     return config.RISK_LEVELS[-1][1]
 
 
-def describe(feature: str, row: dict) -> str:
-    """Frase curta i entenedora per a cada factor."""
+def _dec(x: float, nd: int = 1) -> str:
+    """Decimal amb coma (català): 9.25 -> "9,3"."""
+    return f"{x:.{nd}f}".replace(".", ",")
+
+
+def describe(feature: str, row: dict, log_is_today: bool = True) -> str:
+    """Frase curta i entenedora per a cada factor.
+
+    log_is_today=False: l'estat personal (son, estrès, activitat, fatiga) ve d'un registre que no és el
+    d'avui (p. ex. la persona encara no ha registrat avui), així que els textos no poden dir "avui".
+    """
     d = row.get("temp_delta", 0.0)
+    if not log_is_today and feature in PERSONAL_PAST:
+        return PERSONAL_PAST[feature](row)
     return {
         "heat": f"Calor prevista: {row.get('tmax', 0):.0f} °C",
         "temp_jump": f"{'Pujada' if d > 0 else 'Baixada'} brusca de {abs(d):.0f} °C",
         "cold_drop": "Arriben els primers freds",
         "humidity": f"Humitat ({row.get('humidity', 0):.0f}%)",
         "pressure_change": f"Canvi de pressió atmosfèrica ({row.get('pressure_change', 0):+.0f} hPa)",
-        "daylight": f"Hores de llum ({row.get('daylight', 0):.1f} h)",
-        "sleep_deficit": f"Poc son la nit passada ({row.get('sleep_hours', 0):.1f} h)",
-        "sleep_tonight_deficit": f"Previsió de poc son aquesta nit ({row.get('sleep_tonight', 0):.1f} h)",
+        "daylight": f"Hores de llum ({_dec(row.get('daylight', 0))} h)",
+        "sleep_deficit": f"Poc son la nit passada ({_dec(row.get('sleep_hours', 0))} h)",
+        "sleep_tonight_deficit": f"Previsió de poc son aquesta nit ({_dec(row.get('sleep_tonight', 0))} h)",
         "stress": f"Estrès d'avui ({row.get('stress', 0):.0f}/10)",
         "overexertion": f"Molta activitat avui ({row.get('activity', 0):.0f}/10)",
         "fatigue_today": f"Fatiga d'avui ({row.get('fatigue_today', 0):.0f}/10)",
     }[feature]
+
+
+# Mateixos factors personals quan el registre no és el d'avui (vegeu describe(log_is_today=False))
+PERSONAL_PAST = {
+    "sleep_deficit": lambda row: f"Poc son segons l'últim registre ({_dec(row.get('sleep_hours', 0))} h)",
+    "stress": lambda row: f"Estrès de l'últim registre ({row.get('stress', 0):.0f}/10)",
+    "overexertion": lambda row: f"Molta activitat a l'últim registre ({row.get('activity', 0):.0f}/10)",
+    "fatigue_today": lambda row: f"Fatiga de l'últim registre ({row.get('fatigue_today', 0):.0f}/10)",
+}
 
 
 # Llindars de confiança (amplada de l'interval al 90%, ajustats amb la BD real)
@@ -294,15 +345,19 @@ def confidence_message(label: str, n_days: int) -> str:
     return "Confiança baixa: és un dia poc habitual per a tu."
 
 
-def explain(model: PersonalModel, row: dict, min_effect: float = 0.10, top: int = 3) -> dict:
+def explain(model: PersonalModel, row: dict, min_effect: float = 0.10, top: int = 3,
+            log_is_today: bool = True) -> dict:
+    """Probabilitat + motius. log_is_today=False: la fila es basa en un registre que no és d'avui."""
     p = float(model.predict(row)[0])
     contrib = model.contributions(row)
     ranked = sorted(contrib.items(), key=lambda kv: -abs(kv[1]))
-    up = [{"factor": f, "text": describe(f, row), "effect": round(v, 3)} for f, v in ranked if v > min_effect][:top]
-    down = [{"factor": f, "text": describe(f, row), "effect": round(v, 3)} for f, v in ranked if v < -min_effect][:top]
+    up = [{"factor": f, "text": describe(f, row, log_is_today), "effect": round(v, 3)}
+          for f, v in ranked if v > min_effect][:top]
+    down = [{"factor": f, "text": describe(f, row, log_is_today), "effect": round(v, 3)}
+            for f, v in ranked if v < -min_effect][:top]
     tips = []
     for r in up:
-        tip = TIPS.get(r["factor"])
+        tip = (not log_is_today and TIPS_PAST.get(r["factor"])) or TIPS.get(r["factor"])
         if tip and tip not in tips:
             tips.append(tip)
     interval = confidence = None
@@ -328,6 +383,11 @@ TIPS = {
     "overexertion": "Avui has fet molt: demà alterna activitat i descans.",
     "stress": "Busca un moment per desconnectar avui.",
 }
+# Consells que parlen del que ha passat "avui": versió neutra si el registre no és d'avui
+TIPS_PAST = {
+    "sleep_deficit": "Segons l'últim registre vas dormir poc: intenta fer una migdiada curta o anar a dormir abans.",
+    "overexertion": "A l'últim registre vas fer molta activitat: alterna activitat i descans.",
+}
 
 
 # ---------------------------------------------------------------- "I si...?"
@@ -337,6 +397,10 @@ def _with(row: dict, **changes) -> dict:
     r["sleep_tonight_deficit"] = max(0.0, 7.0 - r["sleep_tonight"])
     r["overexertion"] = max(0.0, r["activity"] - 6.0)
     return r
+
+
+# Sentit esperat de cada escenari: -1 = ha de baixar el risc, +1 = l'ha de pujar
+EXPECTED_SIGN = {"sleep_more": -1, "sleep_less": +1, "activity_less": -1, "activity_more": +1, "stress_less": -1}
 
 
 def what_if(model: "PersonalModel", row: dict, top: int = 3) -> list[dict]:
@@ -366,7 +430,10 @@ def what_if(model: "PersonalModel", row: dict, top: int = 3) -> list[dict]:
     if row["stress"] >= 5:
         add("stress_less", "Si avui redueixes l'estrès 3 punts", _with(row, stress=max(0.0, row["stress"] - 3)))
 
-    scenarios = [s for s in scenarios if abs(s["delta"]) >= 0.01]
+    # Només escenaris que mouen el risc en el sentit esperat (i de forma apreciable): un model
+    # personal amb poques dades pot tenir algun pes amb el signe "estrany" i no volem dir
+    # "si redueixes l'estrès, el risc puja".
+    scenarios = [s for s in scenarios if s["delta"] * EXPECTED_SIGN[s["action"]] >= 0.01]
     return sorted(scenarios, key=lambda s: -abs(s["delta"]))[:top]
 
 

@@ -96,3 +96,80 @@ def clean_test_data(path=None, synthetic_dir=None) -> dict:
     )
     db.execute("DELETE FROM prediction_log WHERE patient_id = ?", (DEMO_PATIENT,), path=path)
     return out
+
+
+# ---------------------------------------------------------------- segon escenari: canvi de tendència
+# Perquè la demo del metge tingui un cas clar d'alerta "consultar" (app/trend.py), un altre pacient
+# (que ha consentit compartir dades amb l'equip clínic) empitjora a poc a poc les últimes ~2,5 setmanes:
+# NOMÉS li canvia la fatiga. El son, l'estrès i l'activitat són els que ja tenia i el temps és el real,
+# així que el seu model no ho pot explicar. L'alerta la calcula el detector honest, sense trampes.
+TREND_PATIENT = "P003"
+
+# (dies abans d'avui, fatiga): pujada gradual de ~5 a ~7-8 (9 dies dolents de 18)
+TREND_SCENARIO = [
+    (18, 5), (17, 4), (16, 5), (15, 6), (14, 5), (13, 6), (12, 7), (11, 6), (10, 7),
+    (9, 6), (8, 7), (7, 7), (6, 6), (5, 7), (4, 8), (3, 7), (2, 7), (1, 8),
+]
+
+
+def restore_synthetic_logs(patient_id: str, path=None, synthetic_dir=None) -> int:
+    """Torna a posar els registres sintètics originals d'un pacient (data/synthetic/daily_logs.csv)."""
+    csv = (synthetic_dir or config.DATA_DIR / "synthetic") / "daily_logs.csv"
+    if not csv.exists():
+        return 0
+    logs = pd.read_csv(csv, dtype={"symptoms": str, "perceived_triggers": str})
+    logs = logs[logs["patient_id"] == patient_id].fillna({"symptoms": "", "perceived_triggers": ""})
+    db.execute("DELETE FROM daily_logs WHERE patient_id = ?", (patient_id,), path=path)
+    with db.connect(path) as con:
+        logs.to_sql("daily_logs", con, if_exists="append", index=False)
+    return len(logs)
+
+
+def apply_trend_scenario(today: date | None = None, path=None) -> int:
+    """Escriu l'empitjorament gradual de TREND_PATIENT. Retorna quants dies ha escrit.
+
+    Si el dia ja té registre, només se'n canvia la fatiga (i es treu el "símptoma nou": això seria
+    l'alerta clínica, una altra cosa). Si no en té, es crea amb el son, l'estrès i l'activitat
+    habituals de la persona (medianes dels 60 dies anteriors a l'escenari).
+    """
+    today = today or date.today()
+    pid = TREND_PATIENT
+    first = (today - timedelta(days=max(d for d, _ in TREND_SCENARIO))).isoformat()
+    hist = db.query_df("SELECT sleep_hours, stress, activity FROM daily_logs WHERE patient_id = ? AND date < ?"
+                       " AND date >= ?", (pid, first, (date.fromisoformat(first) - timedelta(days=60)).isoformat()),
+                       path=path)
+    usual = {"sleep_hours": 7.0, "stress": 4, "activity": 5}
+    if len(hist):
+        usual = {"sleep_hours": round(float(hist["sleep_hours"].median()) * 2) / 2,
+                 "stress": int(round(hist["stress"].median())), "activity": int(round(hist["activity"].median()))}
+    for days_ago, fatigue in TREND_SCENARIO:
+        d = (today - timedelta(days=days_ago)).isoformat()
+        exists = not db.query_df("SELECT 1 FROM daily_logs WHERE patient_id = ? AND date = ?", (pid, d),
+                                 path=path).empty
+        if exists:
+            db.execute("UPDATE daily_logs SET fatigue = ?, new_symptom_over_24h = 0 WHERE patient_id = ? AND date = ?",
+                       (fatigue, pid, d), path=path)
+        else:
+            db.execute(
+                "INSERT INTO daily_logs (patient_id, date, fatigue, sleep_hours, stress, activity, symptoms,"
+                " new_symptom_over_24h, perceived_triggers) VALUES (?, ?, ?, ?, ?, ?, '', 0, '')",
+                (pid, d, fatigue, usual["sleep_hours"], usual["stress"], usual["activity"]), path=path,
+            )
+    return len(TREND_SCENARIO)
+
+
+def reset_trend_scenario(today: date | None = None, path=None, synthetic_dir=None) -> int:
+    """Per a scripts/demo_reset: registres sintètics originals + escenari + consentiment per al metge.
+
+    Idempotent (es pot executar cada dia abans de la demo). Retorna quants dies ha escrit l'escenari.
+    """
+    restore_synthetic_logs(TREND_PATIENT, path=path, synthetic_dir=synthetic_dir)
+    n = apply_trend_scenario(today, path=path)
+    if db.query_df("SELECT 1 FROM consents WHERE patient_id = ?", (TREND_PATIENT,), path=path).empty:
+        db.execute("INSERT INTO consents (patient_id, personal_use, share_with_clinician, research_anonymized,"
+                   " environmental_location, updated_at) VALUES (?, 1, 1, 0, 1, datetime('now'))",
+                   (TREND_PATIENT,), path=path)
+    else:
+        db.execute("UPDATE consents SET share_with_clinician = 1 WHERE patient_id = ?", (TREND_PATIENT,), path=path)
+    db.execute("DELETE FROM prediction_log WHERE patient_id = ?", (TREND_PATIENT,), path=path)
+    return n

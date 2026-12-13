@@ -77,12 +77,16 @@ def build_training_table(logs: pd.DataFrame, weather: pd.DataFrame) -> pd.DataFr
     nxt = nxt.rename(columns={"fatigue": "fatigue_tomorrow", "sleep_hours": "sleep_tonight"})
     df = logs.merge(nxt, on=["patient_id", "date"], how="inner")
 
-    pf = pd.DataFrame([personal_features(r) for _, r in df.iterrows()], index=df.index)
+    pf = pd.DataFrame([personal_features(r) for _, r in df.iterrows()], index=df.index,
+                      columns=["sleep_deficit", "stress", "overexertion", "fatigue_today"])  # columnes encara que sigui buida
     df = pd.concat([df[["patient_id", "date", "fatigue_tomorrow", "sleep_hours", "sleep_tonight", "activity"]], pf],
                    axis=1)
     df["sleep_tonight_deficit"] = np.clip(7.0 - df["sleep_tonight"], 0, None)
     df["target_date"] = df["date"] + timedelta(days=1)
-    df = df.merge(wf.drop(columns=["tmax_prev"]), left_on="target_date", right_index=True, how="inner")
+    # rename_axis(None): l'índex de wf es diu "date"; si df és buit (cap parell de dies consecutius),
+    # pandas el confon amb la columna "date" ("both an index level and a column label")
+    df = df.merge(wf.drop(columns=["tmax_prev"]).rename_axis(None), left_on="target_date", right_index=True,
+                  how="inner")
     df["y"] = (df["fatigue_tomorrow"] >= config.HIGH_FATIGUE_THRESHOLD).astype(int)
     return df.sort_values(["patient_id", "date"]).reset_index(drop=True)
 
