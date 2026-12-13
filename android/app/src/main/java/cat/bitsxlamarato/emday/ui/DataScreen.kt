@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -71,6 +73,8 @@ import cat.bitsxlamarato.emday.data.ClinicalSummary
 import cat.bitsxlamarato.emday.data.ClinicianPatient
 import cat.bitsxlamarato.emday.data.TimelineDay
 import cat.bitsxlamarato.emday.data.TimelineResponse
+import cat.bitsxlamarato.emday.data.TrendAlert
+import cat.bitsxlamarato.emday.ui.theme.EmAccentCard
 import cat.bitsxlamarato.emday.ui.theme.EmCard
 import cat.bitsxlamarato.emday.ui.theme.EmColors
 import cat.bitsxlamarato.emday.ui.theme.EmPill
@@ -78,6 +82,7 @@ import cat.bitsxlamarato.emday.ui.theme.EmScreenHeader
 import cat.bitsxlamarato.emday.ui.theme.EmShapes
 import retrofit2.HttpException
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------
@@ -148,7 +153,7 @@ fun ClinicianPatientPicker(modifier: Modifier = Modifier, onOpen: (String) -> Un
     ) {
         EmScreenHeader(
             "Els meus pacients",
-            "Tria un pacient per veure exactament el mateix que veu ell a la seva app: " +
+            "Tria un pacient per veure exactament el mateix que veu la persona a la seva app: " +
                 "la predicció de demà, les seves dades, el cost ocult i la privacitat.",
         )
         ClinicianPatientList(onOpen = onOpen)
@@ -226,12 +231,12 @@ private fun AlertBanner(text: String) {
 @Composable
 private fun PatientDataView(patientId: String, viewer: String) {
     var days by rememberSaveable { mutableIntStateOf(30) }
-    // Claus amb patientId: en canviar de pacient (app del metge) l'estat es reinicia
-    var data by remember(patientId) { mutableStateOf<TimelineResponse?>(null) }
-    var error by remember(patientId) { mutableStateOf<String?>(null) }
-    var loading by remember(patientId) { mutableStateOf(true) }
-    var reloadKey by remember(patientId) { mutableIntStateOf(0) }
-    var selected by remember(patientId) { mutableStateOf<Int?>(null) }
+    // Claus amb patientId i viewer: en canviar de pacient (app del metge) l'estat es reinicia
+    var data by remember(patientId, viewer) { mutableStateOf<TimelineResponse?>(null) }
+    var error by remember(patientId, viewer) { mutableStateOf<String?>(null) }
+    var loading by remember(patientId, viewer) { mutableStateOf(true) }
+    var reloadKey by remember(patientId, viewer) { mutableIntStateOf(0) }
+    var selected by remember(patientId, viewer) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(patientId, viewer, days, reloadKey) {
         loading = true
@@ -241,6 +246,8 @@ private fun PatientDataView(patientId: String, viewer: String) {
             data = t
             // Per defecte, l'últim dia amb registre
             selected = t.days.indexOfLast { it.pacient != null }.takeIf { it >= 0 }
+        } catch (e: CancellationException) {
+            throw e   // canvi de període/pacient o pantalla tancada: no és un error
         } catch (e: HttpException) {
             error = if (e.code() == 403) {
                 "Aquesta persona no ha donat consentiment per compartir les dades amb l'equip clínic."
@@ -382,7 +389,7 @@ private fun SummaryCard(t: TimelineResponse) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "${s.adherencePct.roundToInt()} % adherència",
+                "${s.adherencePct.roundToInt()} % d'adherència",
                 style = MaterialTheme.typography.labelMedium,
                 color = AxisText,
             )
@@ -390,14 +397,15 @@ private fun SummaryCard(t: TimelineResponse) {
         val kpis = buildList {
             add(Kpi("${s.nLogs}", "dies registrats", EmColors.Teal, "/ ${s.nDays}"))
             s.meanFatigue?.let { add(Kpi(fmt1(it), "fatiga mitjana", PatientBlue, "/ 10")) }
-            s.highFatigueDays?.let { add(Kpi("$it", "dies fatiga alta (≥ ${t.highFatigueThreshold})", PatientBlue)) }
+            s.highFatigueDays?.let { add(Kpi("$it", "dies de fatiga alta (≥ ${t.highFatigueThreshold})", PatientBlue)) }
             s.meanSleepHours?.let { add(Kpi(fmt1(it), "son mitjà", PatientBlue, "h")) }
             s.meanStress?.let { add(Kpi(fmt1(it), "estrès mitjà", PatientBlue, "/ 10")) }
             if (t.environmentShared) s.hotDays?.let { add(Kpi("$it", "dies de calor (≥ 28 °C)", EnvOrange)) }
         }
         KpiGrid(kpis)
-        if ((s.possibleBrotDays ?: 0) > 0) {
-            AlertBanner("${s.possibleBrotDays} dies amb un símptoma nou de més de 24 h (possible brot).")
+        val brotDays = s.possibleBrotDays ?: 0
+        if (brotDays > 0) {
+            AlertBanner("${nDays(brotDays)} amb un símptoma nou de més de 24 h (possible brot).")
         }
     }
 }
@@ -754,6 +762,8 @@ private fun ClinicianPatientList(onOpen: (String) -> Unit) {
         error = null
         try {
             patients = ApiClient.api.clinicianPatients()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = "No s'ha pogut carregar la llista de pacients.\n(${e.message})"
         }
@@ -761,16 +771,23 @@ private fun ClinicianPatientList(onOpen: (String) -> Unit) {
 
     TransparencyNote(
         "Només hi surten les persones que han donat consentiment per compartir dades amb l'equip clínic. " +
-            "Primer, les que tenen un possible brot recent.",
+            "Primer, les que tenen un possible brot recent i després les que tenen una evolució per comentar.",
     )
 
-    val list = patients
+    // Mateix ordre que el backend (possible brot, evolució "consultar", "observar"); sortedWith és estable
+    val list = patients?.sortedWith(compareBy({ !it.possibleBrot30d }, { trendRank(it.trendLevel) }))
     when {
         error != null -> ErrorCard(error ?: "") { reloadKey++ }
         list == null -> LoadingBox()
         list.isEmpty() -> EmCard { Text("Cap pacient ha compartit dades amb l'equip clínic.") }
         else -> list.forEach { p -> ClinicianPatientRow(p, onClick = { onOpen(p.patientId) }) }
     }
+}
+
+private fun trendRank(level: String?): Int = when (level) {
+    "consultar" -> 0
+    "observar" -> 1
+    else -> 2
 }
 
 /** "P035" -> "35"; per a l'avatar circular. */
@@ -806,9 +823,14 @@ private fun ClinicianPatientRow(p: ClinicianPatient, onClick: () -> Unit) {
                 if (p.possibleBrot30d) {
                     EmPill("Possible brot en els últims 30 dies", EmColors.RiskHigh)
                 }
+                when (p.trendLevel) {
+                    "consultar" -> EmPill("Evolució: consultar", TrendAccent)
+                    "observar" -> EmPill("Evolució: observar", EmColors.TextMuted)
+                }
                 Text(
-                    "30 dies: ${p.logsLast30d} registres · fatiga mitjana ${p.meanFatigue30d?.let { fmt1(it) } ?: "–"}" +
-                        " · ${p.highFatigueDays30d} dies de fatiga alta" +
+                    "30 dies: ${p.logsLast30d} " + (if (p.logsLast30d == 1) "registre" else "registres") +
+                        " · fatiga mitjana ${p.meanFatigue30d?.let { fmt1(it) } ?: "–"}" +
+                        " · ${nDays(p.highFatigueDays30d)} de fatiga alta" +
                         (p.lastLog?.let { " · últim registre: ${longDate(it)}" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = AxisText,
@@ -831,14 +853,17 @@ private const val SUMMARY_DAYS = 90
 
 @Composable
 private fun ClinicalSummarySection(patientId: String, viewer: String) {
-    var summary by remember(patientId) { mutableStateOf<ClinicalSummary?>(null) }
-    var error by remember(patientId) { mutableStateOf<String?>(null) }
-    var reloadKey by remember(patientId) { mutableIntStateOf(0) }
+    val isClinician = viewer == ROLE_CLINICIAN
+    var summary by remember(patientId, viewer) { mutableStateOf<ClinicalSummary?>(null) }
+    var error by remember(patientId, viewer) { mutableStateOf<String?>(null) }
+    var reloadKey by remember(patientId, viewer) { mutableIntStateOf(0) }
 
     LaunchedEffect(patientId, viewer, reloadKey) {
         error = null
         try {
             summary = ApiClient.api.clinicalSummary(patientId, SUMMARY_DAYS, viewer)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: HttpException) {
             error = if (e.code() == 403) {
                 "Sense consentiment per compartir les dades amb l'equip clínic."
@@ -867,10 +892,11 @@ private fun ClinicalSummarySection(patientId: String, viewer: String) {
         s == null -> LoadingBox(24)
         else -> {
             SummaryOverviewCard(s)
+            s.trend?.let { TrendCard(it, isClinician) }
             WeeklyCard(s)
             SymptomsCard(s)
-            TriggersCard(s)
-            PerceivedCard(s)
+            TriggersCard(s, isClinician)
+            PerceivedCard(s, isClinician)
         }
     }
 }
@@ -918,6 +944,158 @@ private fun SummaryOverviewCard(s: ClinicalSummary) {
                     }
                 }
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Canvi de tendència: "et trobes pitjor del que esperaríem?" (GET /trend, dins del resum)
+// No és un diagnòstic: to tranquil, sense vermells forts. El mateix per al pacient i el metge.
+// ---------------------------------------------------------------------------
+
+/** Taronja apagat (terracota): visible però no alarmant. */
+private val TrendAccent = Color(0xFFB0643C)
+
+private fun trendWeeks(t: TrendAlert): Int = ((t.windowDays + 3) / 7).coerceAtLeast(1)
+
+/** El missatge del servidor parla al pacient ("t'has trobat pitjor…"): a l'equip clínic, un de neutre. */
+private fun trendMessage(t: TrendAlert, isClinician: Boolean): String {
+    if (!isClinician) return t.message
+    return when (t.level) {
+        "consultar" -> "Les últimes ${trendWeeks(t)} setmanes el pacient s'ha trobat pitjor del que s'esperaria " +
+            "pel temps, el son i l'activitat (${nDays(t.daysWorse, "dolent", "dolents")} quan se n'esperaven " +
+            "${t.expectedBadDays.roundToInt()}). No vol dir res greu, però val la pena comentar-ho a la propera visita."
+        "observar" -> "Aquests dies el pacient està una mica pitjor del que s'esperaria. Cal continuar observant."
+        else -> if (t.series.isEmpty()) {
+            "Encara no hi ha prou dies registrats per comparar l'evolució del pacient."
+        } else {
+            "L'evolució del pacient és l'esperada."
+        }
+    }
+}
+
+/** "1 dia dolent" / "9 dies dolents". */
+private fun nDays(n: Int, singular: String = "", plural: String = ""): String =
+    if (n == 1) "1 dia" + (if (singular.isNotEmpty()) " $singular" else "")
+    else "$n dies" + (if (plural.isNotEmpty()) " $plural" else "")
+
+@Composable
+private fun TrendCard(t: TrendAlert, isClinician: Boolean) {
+    val weeks = trendWeeks(t)
+    val title = "Evolució de les últimes $weeks setmanes"
+    val message = trendMessage(t, isClinician)
+    when (t.level) {
+        "consultar" -> EmAccentCard(accent = TrendAccent) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.DateRange, contentDescription = null, tint = TrendAccent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                EmPill("Per comentar", TrendAccent)
+            }
+            Text(message, style = MaterialTheme.typography.bodyMedium)
+            TrendNumbers(t, TrendAccent)
+            if (t.series.size >= 2) TrendSparkline(t, TrendAccent)
+            Text(
+                "Compara els dies dolents (fatiga ≥ 7) amb els que esperaria el model personal pel temps, " +
+                    "el son, l'estrès i l'activitat. No és un diagnòstic.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AxisText,
+            )
+        }
+        "observar" -> EmCard(title = title) {
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(
+                    Icons.Filled.Info,
+                    contentDescription = null,
+                    tint = EmColors.TextMuted,
+                    modifier = Modifier.padding(top = 2.dp).size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(message, style = MaterialTheme.typography.bodyMedium, color = AxisText)
+            }
+            TrendNumbers(t, EmColors.TextMuted)
+            if (t.series.size >= 2) TrendSparkline(t, EmColors.TextMuted)
+        }
+        else -> Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = EmShapes.Card,
+            color = EmColors.Surface,
+            border = BorderStroke(1.dp, HairLine),
+        ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmColors.TextMuted, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(title, style = MaterialTheme.typography.labelMedium, color = AxisText)
+                    Text(message, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+/** "9 dies dolents · n'esperàvem 3" (+ des de quan, si n'hi ha). */
+@Composable
+private fun TrendNumbers(t: TrendAlert, color: Color) {
+    val expected = t.expectedBadDays.roundToInt()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(6.dp).background(color, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "${nDays(t.daysWorse, "dolent", "dolents")} · n'esperàvem $expected" +
+                (t.since?.let { " · des del ${shortDate(it)}" } ?: ""),
+            style = MaterialTheme.typography.labelMedium,
+            color = AxisText,
+        )
+    }
+}
+
+/** Mini gràfic tranquil: dies dolents acumulats observats (línia) vs esperats (discontínua). */
+@Composable
+private fun TrendSparkline(t: TrendAlert, color: Color) {
+    val observed = t.series.runningFold(0.0) { acc, p -> acc + p.observedHigh }.drop(1)
+    val expected = t.series.runningFold(0.0) { acc, p -> acc + p.expected }.drop(1)
+    val maxY = maxOf(observed.maxOrNull() ?: 0.0, expected.maxOrNull() ?: 0.0, 1.0)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+            val n = t.series.size
+            fun x(i: Int) = if (n <= 1) 0f else size.width * i / (n - 1)
+            fun y(v: Double) = (size.height - 2f) - (size.height - 4f) * (v / maxY).toFloat()
+            drawLine(GridGray, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 1.dp.toPx())
+            fun line(values: List<Double>) = Path().apply {
+                values.forEachIndexed { i, v -> if (i == 0) moveTo(x(i), y(v)) else lineTo(x(i), y(v)) }
+            }
+            drawPath(
+                line(expected),
+                color = AxisText.copy(alpha = 0.7f),
+                style = Stroke(
+                    width = 1.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
+                ),
+            )
+            drawPath(
+                line(observed),
+                color = color.copy(alpha = 0.85f),
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(12.dp).height(2.dp).background(color.copy(alpha = 0.85f)))
+            Spacer(Modifier.width(6.dp))
+            Text("dies dolents (acumulats)", style = MaterialTheme.typography.labelSmall, color = AxisText)
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.width(12.dp).height(2.dp).background(AxisText.copy(alpha = 0.5f)))
+            Spacer(Modifier.width(6.dp))
+            Text("els que esperàvem", style = MaterialTheme.typography.labelSmall, color = AxisText)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text(shortDate(t.series.first().date), style = MaterialTheme.typography.labelSmall, color = AxisText, modifier = Modifier.weight(1f))
+            Text(shortDate(t.series.last().date), style = MaterialTheme.typography.labelSmall, color = AxisText)
         }
     }
 }
@@ -1003,18 +1181,20 @@ private fun SymptomsCard(s: ClinicalSummary) {
 }
 
 @Composable
-private fun TriggersCard(s: ClinicalSummary) {
+private fun TriggersCard(s: ClinicalSummary, isClinician: Boolean) {
     val relevant = s.triggers.filter { t -> t.riskChangePts?.let { it > 1.0 } ?: (t.oddsMultiplier > 1.05) }
     SectionCard("Desencadenants (segons les dades)") {
         if (relevant.isEmpty()) {
             Text("Encara no hi ha cap desencadenant clar.", style = MaterialTheme.typography.bodyMedium, color = AxisText)
         }
         relevant.forEach { t ->
+            // El text del servidor parla al pacient ("el teu risc passa…")
+            val text = t.text?.let { if (isClinician) it.replaceFirst("el teu risc", "el seu risc", ignoreCase = true) else it }
             Surface(shape = EmShapes.Inner, color = NeutralTile, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(6.dp).background(EmColors.TextMuted, CircleShape))
                     Spacer(Modifier.width(10.dp))
-                    Text(t.text ?: t.label, style = MaterialTheme.typography.bodyMedium)
+                    Text(text ?: t.label, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -1023,10 +1203,14 @@ private fun TriggersCard(s: ClinicalSummary) {
 
 /** El que la persona creu que l'afecta, comparat amb el que diuen les dades. */
 @Composable
-private fun PerceivedCard(s: ClinicalSummary) {
+private fun PerceivedCard(s: ClinicalSummary, isClinician: Boolean) {
     val p = s.perceivedVsModel ?: return
     if (p.items.isEmpty() && p.insights.isEmpty()) return
     SectionCard("El que nota el pacient vs el que diuen les dades") {
+        if (isClinician && p.insights.isNotEmpty()) {
+            // Les frases del servidor parlen al pacient ("Les teves dades diuen…")
+            Text("Missatges que veu el pacient", style = MaterialTheme.typography.labelMedium, color = AxisText)
+        }
         p.insights.forEach {
             Row(verticalAlignment = Alignment.Top) {
                 Icon(Icons.Filled.Info, contentDescription = null, tint = EmColors.TextMuted, modifier = Modifier.size(16.dp).padding(top = 2.dp))

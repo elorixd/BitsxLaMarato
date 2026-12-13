@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cat.bitsxlamarato.emday.data.ApiClient
@@ -56,6 +58,7 @@ import cat.bitsxlamarato.emday.ui.theme.EmCard
 import cat.bitsxlamarato.emday.ui.theme.EmColors
 import cat.bitsxlamarato.emday.ui.theme.EmAccentCard
 import cat.bitsxlamarato.emday.ui.theme.EmShapes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
@@ -75,6 +78,9 @@ fun ConsentScreen(
     var loading by remember(patientId) { mutableStateOf(true) }
     var error by remember(patientId) { mutableStateOf<String?>(null) }      // error en carregar
     var message by remember(patientId) { mutableStateOf<String?>(null) }    // error en desar
+    // Hi ha un canvi enviant-se al servidor: mentrestant, els interruptors no es poden tocar
+    // (si no, un error d'un canvi podria desfer un altre canvi que sí s'ha desat).
+    var saving by remember(patientId) { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val viewer = if (readOnly) "clinician" else "patient"
@@ -85,6 +91,8 @@ fun ConsentScreen(
         error = null
         try {
             consent = ApiClient.api.getConsent(patientId, viewer)
+        } catch (e: CancellationException) {
+            throw e   // la pantalla s'ha tancat o es torna a carregar: no és un error
         } catch (e: HttpException) {
             consent = null
             error = if (e.code() == 403) {
@@ -103,15 +111,21 @@ fun ConsentScreen(
     // i, si el servidor falla, tornem al valor anterior.
     fun save(updated: Consent) {
         if (readOnly) return   // el metge mai no canvia el consentiment
+        if (saving) return     // un canvi cada vegada
         val previous = consent
         consent = updated
         message = null
+        saving = true
         scope.launch {
             try {
                 consent = ApiClient.api.setConsent(patientId, updated)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 consent = previous
                 message = "No s'ha pogut desar el canvi. Torna-ho a provar.\n(${e.message})"
+            } finally {
+                saving = false
             }
         }
     }
@@ -159,7 +173,7 @@ fun ConsentScreen(
                     title = "Compartir amb el meu equip clínic",
                     explanation = "El teu equip clínic veurà a la seva app exactament el mateix que tu a la pestanya Dades, ni més ni menys.",
                     checked = current.shareWithClinician,
-                    enabled = !readOnly,
+                    enabled = !readOnly && !saving,
                     onCheckedChange = { save(current.copy(shareWithClinician = it)) },
                 )
                 ConsentToggleCard(
@@ -167,7 +181,7 @@ fun ConsentScreen(
                     title = "Recerca amb dades anonimitzades",
                     explanation = "Les teves dades, sense identificar-te, ajuden a investigar l'EM.",
                     checked = current.researchAnonymized,
-                    enabled = !readOnly,
+                    enabled = !readOnly && !saving,
                     onCheckedChange = { save(current.copy(researchAnonymized = it)) },
                 )
                 ConsentToggleCard(
@@ -175,7 +189,7 @@ fun ConsentScreen(
                     title = "Ubicació per a dades meteorològiques",
                     explanation = "Només la ciutat, per obtenir la previsió del temps.",
                     checked = current.environmentalLocation,
-                    enabled = !readOnly,
+                    enabled = !readOnly && !saving,
                     onCheckedChange = { save(current.copy(environmentalLocation = it)) },
                 )
             }
@@ -263,7 +277,18 @@ private fun ConsentToggleCard(
     required: Boolean = false,
 ) {
     EmCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Tota la fila és l'interruptor: TalkBack llegeix el títol, l'explicació i l'estat junts.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
                 Modifier
                     .size(36.dp)
@@ -286,7 +311,7 @@ private fun ConsentToggleCard(
             Spacer(Modifier.width(12.dp))
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = null,   // el canvi el gestiona la fila (toggleable)
                 enabled = enabled,
                 colors = SwitchDefaults.colors(
                     checkedTrackColor = EmColors.Teal,

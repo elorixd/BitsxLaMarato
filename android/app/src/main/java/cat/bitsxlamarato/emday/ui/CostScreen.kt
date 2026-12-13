@@ -10,6 +10,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import cat.bitsxlamarato.emday.ui.theme.EmAccentCard
 import cat.bitsxlamarato.emday.ui.theme.LocalSimpleMode
 import androidx.compose.animation.core.tween
@@ -48,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +72,7 @@ import cat.bitsxlamarato.emday.data.ExpenseIn
 import cat.bitsxlamarato.emday.data.HiddenCost
 import cat.bitsxlamarato.emday.ui.theme.EmColors
 import cat.bitsxlamarato.emday.ui.theme.EmShapes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.util.Locale
@@ -156,9 +159,13 @@ fun CostScreen(
             expenses = try {
                 ApiClient.api.expenses(patientId)
                     .sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyList()
             }
+        } catch (e: CancellationException) {
+            throw e   // la pantalla s'ha tancat o es torna a carregar: no és un error
         } catch (e: HttpException) {
             summary = null
             error = if (e.code() == 403) NO_CONSENT_MSG else "No s'han pogut carregar les dades (error ${e.code()})."
@@ -217,7 +224,9 @@ fun CostScreen(
             else -> {
                 val data = summary
                 if (data != null) {
-                    HeadlineCard(data)
+                    // Si una recàrrega falla, seguim mostrant les dades d'abans, però avisem.
+                    error?.let { ReloadErrorLine(it, onRetry = { reloadKey++ }) }
+                    HeadlineCard(data, isClinician)
                     WaitInfoCard(data)
                     DistributionCard(data)
                     BreakdownCard(data, expenses, isClinician)
@@ -230,27 +239,52 @@ fun CostScreen(
     }
 }
 
-// Targeta tranquil·la (tint taronja suau, text fosc) amb la xifra principal.
+// Línia petita d'error quan una recàrrega falla però encara tenim les dades d'abans.
 @Composable
-private fun HeadlineCard(data: HiddenCost) {
+private fun ReloadErrorLine(text: String, onRetry: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        Spacer(Modifier.width(8.dp))
+        TextButton(onClick = onRetry) { Text("Tornar-ho a provar") }
+    }
+}
+
+// Targeta tranquil·la (tint taronja suau, text fosc) amb la xifra principal.
+// El pacient la llegeix en segona persona; l'equip clínic, en tercera.
+@Composable
+private fun HeadlineCard(data: HiddenCost, isClinician: Boolean) {
     EmAccentCard(accent = Orange) {
         Column(Modifier.fillMaxWidth()) {
             val aid = data.aid
             if (aid != null) {
-                Text("Has pagat", style = MaterialTheme.typography.titleMedium)
+                Text(if (isClinician) "Ha pagat" else "Has pagat", style = MaterialTheme.typography.titleMedium)
                 Text(
                     formatEur(aid.outOfPocketDuringWaitEur),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
                     color = AmountColor,
                 )
+                val resolved = aid.status == "resolt"
                 Text(
-                    if (aid.status == "resolt") "de la teva butxaca mentre esperaves l'ajut" else "de la teva butxaca mentre esperes l'ajut (i continua pujant)",
+                    when {
+                        isClinician && resolved -> "de la seva butxaca mentre esperava l'ajut"
+                        isClinician -> "de la seva butxaca mentre espera l'ajut (i continua pujant)"
+                        resolved -> "de la teva butxaca mentre esperaves l'ajut"
+                        else -> "de la teva butxaca mentre esperes l'ajut (i continua pujant)"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                 )
             } else {
                 // Encara no sabem quan es va demanar l'ajut: mostrem el total.
-                Text("Has pagat en total", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (isClinician) "Ha pagat en total" else "Has pagat en total",
+                    style = MaterialTheme.typography.titleMedium,
+                )
                 Text(
                     formatEur(data.totalEur),
                     style = MaterialTheme.typography.displaySmall,
@@ -258,7 +292,11 @@ private fun HeadlineCard(data: HiddenCost) {
                     color = AmountColor,
                 )
                 Text(
-                    "Registra la data de sol·licitud de l'ajut per veure quant has pagat mentre esperaves.",
+                    if (isClinician) {
+                        "Quan es registri la data de sol·licitud de l'ajut es veurà quant ha pagat mentre esperava."
+                    } else {
+                        "Registra la data de sol·licitud de l'ajut per veure quant has pagat mentre esperaves."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -270,15 +308,20 @@ private fun HeadlineCard(data: HiddenCost) {
 @Composable
 private fun WaitInfoCard(data: HiddenCost) {
     val aid = data.aid ?: return   // sense dades de l'ajut no hi ha res a mostrar
+    val resolved = aid.status == "resolt"
 
     Card(Modifier.fillMaxWidth(), shape = CardShape) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val limits = "(termini legal: ${aid.legalMaxDays} · objectiu Pla Cura: ${aid.plaCuraTargetDays})"
             Text(
-                "${aid.waitingDays} dies esperant " +
-                    "(termini legal: ${aid.legalMaxDays} · objectiu Pla Cura: ${aid.plaCuraTargetDays})",
+                if (resolved) {
+                    "Es va resoldre en ${aid.waitingDays} dies $limits"
+                } else {
+                    "${aid.waitingDays} dies esperant $limits"
+                },
                 style = MaterialTheme.typography.titleMedium,
             )
-            val statusText = if (aid.status == "resolt") "Resolt" else "En espera"
+            val statusText = if (resolved) "Resolt" else "En espera"
             Text("Estat: $statusText")
 
             // Fracció del termini legal consumida (màxim 1 = barra plena).
@@ -300,7 +343,11 @@ private fun WaitInfoCard(data: HiddenCost) {
 
             if (aid.daysBeyondLegal > 0) {
                 Text(
-                    "Fa ${aid.daysBeyondLegal} dies que s'ha superat el termini legal.",
+                    if (resolved) {
+                        "${aid.daysBeyondLegal} dies més enllà del termini legal."
+                    } else {
+                        "Fa ${aid.daysBeyondLegal} dies que s'ha superat el termini legal."
+                    },
                     color = Color(0xFF8E3B3B),
                 )
                 Text(
@@ -428,8 +475,11 @@ private fun BreakdownCard(data: HiddenCost, expenses: List<Expense>, isClinician
             val byCategory = expenses.groupBy { it.category }
             data.byCategory.entries
                 .sortedByDescending { it.value }
-                .forEach { (key, amount) ->
-                    CategoryRow(key, amount, byCategory[key].orEmpty(), isClinician)
+                .forEach { (categoryKey, amount) ->
+                    // key(): l'estat desplegat segueix la categoria encara que canviï l'ordre
+                    key(categoryKey) {
+                        CategoryRow(categoryKey, amount, byCategory[categoryKey].orEmpty(), isClinician)
+                    }
                 }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -456,13 +506,17 @@ private fun CategoryRow(key: String, amount: Double, items: List<Expense>, isCli
     var expanded by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
     val color = colorFor(key)
+    val label = categoryLabels[key] ?: key
 
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .clickable { expanded = !expanded }
+                .clickable(
+                    // TalkBack: "Toca dues vegades per mostrar les despeses de …"
+                    onClickLabel = if (expanded) "Amaga les despeses de $label" else "Mostra les despeses de $label",
+                ) { expanded = !expanded }
                 .padding(vertical = 10.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -474,7 +528,7 @@ private fun CategoryRow(key: String, amount: Double, items: List<Expense>, isCli
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(categoryLabels[key] ?: key, style = MaterialTheme.typography.bodyLarge)
+                Text(label, style = MaterialTheme.typography.bodyLarge)
                 Text(
                     if (items.size == 1) "1 despesa" else "${items.size} despeses",
                     style = MaterialTheme.typography.bodySmall,
@@ -483,9 +537,11 @@ private fun CategoryRow(key: String, amount: Double, items: List<Expense>, isCli
             }
             Text(formatEur(amount), fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
+            // Fletxa decorativa: TalkBack ja llegeix l'acció (onClickLabel), no el símbol
             Text(
                 if (expanded) "▾" else "▸",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
 
@@ -507,7 +563,7 @@ private fun CategoryRow(key: String, amount: Double, items: List<Expense>, isCli
                     )
                 }
                 val visible = if (showAll) items else items.take(PREVIEW_COUNT)
-                visible.forEach { e -> ExpenseItem(e) }
+                visible.forEach { e -> ExpenseItem(e, isClinician) }
 
                 if (items.size > PREVIEW_COUNT) {
                     TextButton(onClick = { showAll = !showAll }) {
@@ -521,7 +577,7 @@ private fun CategoryRow(key: String, amount: Double, items: List<Expense>, isCli
 
 // Una despesa dins de la llista d'una categoria.
 @Composable
-private fun ExpenseItem(e: Expense) {
+private fun ExpenseItem(e: Expense, isClinician: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             val title = e.description?.takeIf { it.isNotBlank() } ?: (categoryLabels[e.category] ?: e.category)
@@ -536,9 +592,10 @@ private fun ExpenseItem(e: Expense) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 // Qui l'ha afegida: "pacient" (o "app", format antic) o "metge". Les sintètiques no porten etiqueta.
+                // El pacient, quan mira les seves pròpies despeses, hi veu "Afegida per tu".
                 val addedBy: Pair<String, Color>? = when (e.source) {
-                    "pacient", "app" -> "Afegit pel pacient" to AddedByPatient
-                    "metge" -> "Afegit pel metge" to AddedByClinician
+                    "pacient", "app" -> (if (isClinician) "Afegida pel pacient" else "Afegida per tu") to AddedByPatient
+                    "metge" -> "Afegida pel metge" to AddedByClinician
                     else -> null
                 }
                 if (addedBy != null) {
@@ -588,7 +645,7 @@ private fun AddExpenseCard(patientId: String, viewer: String, onAdded: () -> Uni
                         // Xips neutres: només el seleccionat porta el verd blavós.
                         FilterChip(
                             selected = category == key,
-                            onClick = { category = key },
+                            onClick = { category = key; message = null },
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = Color.Transparent,
@@ -603,7 +660,8 @@ private fun AddExpenseCard(patientId: String, viewer: String, onAdded: () -> Uni
 
             OutlinedTextField(
                 value = amountText,
-                onValueChange = { amountText = it },
+                // En tornar a escriure, el missatge anterior ("Despesa afegida…") ja no toca
+                onValueChange = { amountText = it; message = null },
                 label = { Text(if (isHours) "Hores" else "Import (€)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -618,7 +676,7 @@ private fun AddExpenseCard(patientId: String, viewer: String, onAdded: () -> Uni
 
             OutlinedTextField(
                 value = description,
-                onValueChange = { description = it },
+                onValueChange = { description = it; message = null },
                 label = { Text("Descripció (opcional)") },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -648,6 +706,8 @@ private fun AddExpenseCard(patientId: String, viewer: String, onAdded: () -> Uni
                             amountText = ""
                             description = ""
                             onAdded()   // recarrega el resum
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: HttpException) {
                             message = if (e.code() == 403) {
                                 NO_CONSENT_MSG
@@ -710,7 +770,21 @@ private fun SimpleCostContent(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 ) { Text("Tornar-ho a provar", style = MaterialTheme.typography.titleMedium) }
             }
-            summary != null -> SimpleSummaryCard(summary, isClinician)
+            summary != null -> {
+                // Recàrrega fallida: mantenim les dades d'abans i ho diem amb una línia curta.
+                if (error != null) {
+                    Text(
+                        "No s'ha pogut actualitzar.",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Button(
+                        onClick = onRetry,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    ) { Text("Tornar-ho a provar", style = MaterialTheme.typography.titleMedium) }
+                }
+                SimpleSummaryCard(summary, isClinician)
+            }
         }
 
         SimpleAddExpenseCard(patientId = patientId, viewer = viewer, onAdded = onAdded)
@@ -733,16 +807,25 @@ private fun SimpleSummaryCard(data: HiddenCost, isClinician: Boolean) {
                 fontWeight = FontWeight.Bold,
                 color = AmountColor,
             )
+            val resolved = aid.status == "resolt"
+            // Pacient en segona persona ("esperes"); equip clínic en tercera ("espera").
             Text(
-                if (aid.status == "resolt") "mentre esperava l'ajut." else "mentre espera l'ajut.",
+                when {
+                    isClinician && resolved -> "mentre esperava l'ajut."
+                    isClinician -> "mentre espera l'ajut."
+                    resolved -> "mentre esperaves l'ajut."
+                    else -> "mentre esperes l'ajut."
+                },
                 style = MaterialTheme.typography.titleLarge,
             )
             Spacer(Modifier.height(4.dp))
+            val legal = "(el termini legal és de ${aid.legalMaxDays})"
             Text(
-                if (aid.status == "resolt") {
-                    "Va esperar ${aid.waitingDays} dies (el termini legal és de ${aid.legalMaxDays})."
-                } else {
-                    "Fa ${aid.waitingDays} dies que esperes (el termini legal és de ${aid.legalMaxDays})."
+                when {
+                    isClinician && resolved -> "Va esperar ${aid.waitingDays} dies $legal."
+                    isClinician -> "Fa ${aid.waitingDays} dies que espera $legal."
+                    resolved -> "Vas esperar ${aid.waitingDays} dies $legal."
+                    else -> "Fa ${aid.waitingDays} dies que esperes $legal."
                 },
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -904,6 +987,8 @@ private suspend fun submitExpense(
     return try {
         val created = ApiClient.api.addExpense(patientId, expense)
         true to formatEur(created.amountEur)
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: HttpException) {
         false to if (e.code() == 403) NO_CONSENT_MSG else "No s'ha pogut desar la despesa (error ${e.code()})."
     } catch (e: Exception) {

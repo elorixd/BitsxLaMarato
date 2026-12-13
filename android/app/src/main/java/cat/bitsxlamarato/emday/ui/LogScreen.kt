@@ -48,6 +48,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,7 +64,9 @@ import cat.bitsxlamarato.emday.ui.theme.EmColors
 import cat.bitsxlamarato.emday.ui.theme.EmScreenHeader
 import cat.bitsxlamarato.emday.ui.theme.EmShapes
 import cat.bitsxlamarato.emday.ui.theme.LocalSimpleMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import retrofit2.HttpException
 import kotlin.math.roundToInt
 
 // Símptomes opcionals: (clau que espera el backend, text que veu l'usuari)
@@ -134,7 +139,14 @@ fun LogScreen(modifier: Modifier = Modifier, patientId: String = ApiClient.patie
                     perceivedTriggers = if (!simple && fatigueInt >= 5) perceived.toList() else emptyList(),
                 )
                 result = ApiClient.api.addLog(patientId, log)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: HttpException) {
+                // El servidor ha respost, però amb un error (4xx/5xx): no és un problema de connexió
+                result = null
+                error = "No s'ha pogut guardar. Error del servidor (codi ${e.code()})."
             } catch (e: Exception) {
+                result = null
                 error = "No s'ha pogut guardar. Comprova que el backend està en marxa a " +
                     "10.0.2.2:8000 (${e.message ?: "error desconegut"})."
             } finally {
@@ -432,7 +444,12 @@ private fun SimpleSlider(
             colors = tealSliderColors(),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp),
+                .height(64.dp)
+                // TalkBack: diu què és el control i el valor amb paraules ("4 de 10 · Lleu")
+                .semantics {
+                    contentDescription = label
+                    stateDescription = valueText
+                },
         )
         Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -558,7 +575,13 @@ private fun LogSliderCard(
             valueRange = range,
             steps = steps,
             colors = tealSliderColors(),
-            modifier = Modifier.height(48.dp),
+            modifier = Modifier
+                .height(48.dp)
+                // TalkBack: nom del control i valor amb unitat i paraula ("7 h · Bé")
+                .semantics {
+                    contentDescription = title
+                    stateDescription = "$valueText$unit · $valueLabel"
+                },
         )
     }
 }

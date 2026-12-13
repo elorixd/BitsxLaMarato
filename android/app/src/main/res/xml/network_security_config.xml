@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Només per al prototip. En producció: només HTTPS. -->
+    <!--
+        Prototip de hackató: el backend corre en HTTP al portàtil de l'equip.
+        Permetem HTTP sense xifrar a qualsevol adreça perquè un mòbil real pugui
+        connectar amb la IP del portàtil a la xarxa local (p. ex. 192.168.x.x),
+        no només l'emulador (10.0.2.2). En producció: només HTTPS.
+    -->
+    <base-config cleartextTrafficPermitted="true" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">10.0.2.2</domain>
         <domain includeSubdomains="false">localhost</domain>

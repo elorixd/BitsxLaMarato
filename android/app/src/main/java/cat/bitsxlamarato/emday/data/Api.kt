@@ -268,6 +268,56 @@ data class ClinicalSummary(
     val triggers: List<Trigger> = emptyList(),
     @SerializedName("perceived_vs_model") val perceivedVsModel: PerceivedVsModel? = null,
     val accuracy: AccuracySummary? = null,
+    val trend: TrendAlert? = null,   // alerta de canvi de tendència (pot ser null si el backend no la calcula)
+)
+
+// --- Semàfor de la setmana (GET /patients/{id}/prediction/week) ---
+
+data class PseudobrotBrief(val probability: Double?, @SerializedName("risk_level") val riskLevel: String?)
+
+data class WeekDay(
+    val date: String,
+    val weekday: String,                                   // "dilluns"...
+    val probability: Double,
+    @SerializedName("risk_level") val riskLevel: String,   // baix | moderat | alt
+    val reasons: List<String> = emptyList(),
+    @SerializedName("weather_reasons") val weatherReasons: List<String> = emptyList(),
+    val tmax: Double?,
+    val tmin: Double?,
+    @SerializedName("based_on") val basedOn: String?,      // "registre d'avui" | "últim registre (dd/mm)" | "dia habitual"
+    val pseudobrot: PseudobrotBrief? = null,
+)
+
+data class WeekResponse(
+    val days: List<WeekDay> = emptyList(),
+    @SerializedName("best_days") val bestDays: List<String> = emptyList(),
+    @SerializedName("risky_days") val riskyDays: List<String> = emptyList(),
+    @SerializedName("plan_message") val planMessage: String? = null,
+    @SerializedName("as_of") val asOf: String? = null,
+    @SerializedName("demo_mode") val demoMode: Boolean = false,
+    @SerializedName("clinical_alert") val clinicalAlert: ClinicalAlert? = null,
+    val disclaimer: String? = null,
+)
+
+// --- Alerta de canvi de tendència (GET /patients/{id}/trend; també dins de clinician-summary) ---
+
+data class TrendPoint(
+    val date: String,
+    val expected: Double,                                  // probabilitat esperada de dia dolent
+    @SerializedName("observed_high") val observedHigh: Int, // 1 si ha estat un dia dolent
+    val cusum: Double,
+)
+
+data class TrendAlert(
+    val alert: Boolean = false,
+    val level: String = "cap",                             // consultar | observar | cap
+    @SerializedName("days_worse") val daysWorse: Int = 0,
+    @SerializedName("expected_bad_days") val expectedBadDays: Double = 0.0,
+    @SerializedName("excess_bad_days") val excessBadDays: Double = 0.0,
+    val since: String? = null,
+    @SerializedName("window_days") val windowDays: Int = 21,
+    val series: List<TrendPoint> = emptyList(),
+    val message: String = "",
 )
 
 data class ClinicianPatient(
@@ -280,6 +330,8 @@ data class ClinicianPatient(
     @SerializedName("mean_fatigue_30d") val meanFatigue30d: Double?,
     @SerializedName("high_fatigue_days_30d") val highFatigueDays30d: Int,
     @SerializedName("possible_brot_30d") val possibleBrot30d: Boolean,
+    // Alerta de canvi de tendència: consultar | observar | cap (null si el backend no la calcula)
+    @SerializedName("trend_level") val trendLevel: String? = null,
 )
 
 // ---------------------------------------------------------------------------
@@ -346,6 +398,19 @@ interface EmApi {
         @Query("days") days: Int,
         @Query("viewer") viewer: String,
     ): TimelineResponse
+
+    @GET("patients/{id}/prediction/week")
+    suspend fun predictWeek(
+        @Path("id") id: String,
+        @Query("viewer") viewer: String = "patient",
+        @Query("as_of") asOf: String? = null,   // mode demo: p. ex. "2026-07-10" (setmana de calor)
+    ): WeekResponse
+
+    @GET("patients/{id}/trend")
+    suspend fun trend(
+        @Path("id") id: String,
+        @Query("viewer") viewer: String = "patient",
+    ): TrendAlert
 
     @GET("clinician/patients")
     suspend fun clinicianPatients(): List<ClinicianPatient>

@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -61,6 +62,7 @@ import cat.bitsxlamarato.emday.data.ApiClient
 import cat.bitsxlamarato.emday.data.Session
 import cat.bitsxlamarato.emday.ui.theme.EmColors
 import cat.bitsxlamarato.emday.ui.theme.EmShapes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
@@ -74,7 +76,9 @@ fun LoginScreen(onLogin: (Session) -> Unit) {
     var role by rememberSaveable { mutableStateOf<String?>(null) }
     var code by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
-    var checking by rememberSaveable { mutableStateOf(false) }
+    // No és "saveable": si l'activitat es recrea a mig fer la petició, la corrutina es perd
+    // i el botó no s'ha de quedar girant per sempre.
+    var checking by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -90,17 +94,23 @@ fun LoginScreen(onLogin: (Session) -> Unit) {
             try {
                 ApiClient.api.getPatient(id)   // comprova que el codi existeix
                 onLogin(Session(Session.ROLE_PATIENT, patientId = id))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: HttpException) {
                 error = if (e.code() == 404) "No hi ha cap pacient amb el codi $id." else "Error del servidor (${e.code()})."
             } catch (e: Exception) {
                 error = "No s'ha pogut connectar amb el servidor. " +
                     "Comprova que el backend està engegat a 10.0.2.2:8000.\n(${e.message})"
+            } finally {
+                checking = false
             }
-            checking = false
         }
     }
 
     fun enterAsClinician() {
+        // Mentre es comprova un codi de pacient no deixem entrar com a equip clínic
+        // (el resultat tardà del pacient substituiria la sessió del metge).
+        if (checking) return
         val n = name.trim()
         if (n.isEmpty()) {
             error = "Escriu el teu nom."
@@ -184,6 +194,7 @@ fun LoginScreen(onLogin: (Session) -> Unit) {
                 LoginEnterButton(
                     text = "Entrar com a equip clínic",
                     loading = false,
+                    enabled = !checking,
                     color = EmColors.Teal,
                     onClick = { enterAsClinician() },
                 )
@@ -325,10 +336,16 @@ private fun LoginRoleCard(
 }
 
 @Composable
-private fun LoginEnterButton(text: String, loading: Boolean, color: Color, onClick: () -> Unit) {
+private fun LoginEnterButton(
+    text: String,
+    loading: Boolean,
+    color: Color,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
     Button(
         onClick = onClick,
-        enabled = !loading,
+        enabled = enabled && !loading,
         shape = EmShapes.Pill,
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
         modifier = Modifier

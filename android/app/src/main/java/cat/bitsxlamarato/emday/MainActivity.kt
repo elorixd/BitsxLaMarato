@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -35,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import cat.bitsxlamarato.emday.data.ApiClient
 import cat.bitsxlamarato.emday.data.DisplayPrefs
@@ -88,6 +91,7 @@ class MainActivity : ComponentActivity() {
             EmTheme(simple = simple && session?.role == Session.ROLE_PATIENT) {
                 val logout = {
                     SessionStore.clear(context)
+                    ApiClient.patientId = BuildConfig.PATIENT_ID   // torna al valor per defecte
                     session = null
                 }
                 val s = session
@@ -115,7 +119,8 @@ private fun TabBar(tabs: List<Tab>, selected: Int, onSelect: (Int) -> Unit) {
             NavigationBarItem(
                 selected = selected == i,
                 onClick = { onSelect(i) },
-                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                // L'etiqueta ja és visible: la icona és decorativa (TalkBack no la repeteix)
+                icon = { Icon(tab.icon, contentDescription = null) },
                 label = { Text(tab.label) },
             )
         }
@@ -143,6 +148,7 @@ private fun PatientApp(
                 subtitle = "El meu dia amb EM",
                 actionText = "Tancar sessió",
                 onAction = onLogout,
+                confirmText = LOGOUT_CONFIRM,
                 simple = simple,
                 onSimpleChange = onSimpleChange,
             )
@@ -182,6 +188,7 @@ private fun ClinicianApp(name: String, onLogout: () -> Unit) {
                     subtitle = "Equip clínic",
                     actionText = "Tancar sessió",
                     onAction = onLogout,
+                    confirmText = LOGOUT_CONFIRM,
                 )
             },
         ) { padding ->
@@ -216,9 +223,13 @@ private fun ClinicianApp(name: String, onLogout: () -> Unit) {
     }
 }
 
+/** Pregunta abans de tancar la sessió (el botó és al costat de l'interruptor "Mode simple"). */
+private const val LOGOUT_CONFIRM = "Vols tancar la sessió?"
+
 /**
  * Capçalera sempre visible: qui és (o quin pacient es mira) i una acció (tancar sessió / canviar de pacient).
  * Per al pacient ([onSimpleChange] no nul) inclou l'interruptor "Mode simple".
+ * Si [confirmText] no és nul, l'acció es confirma abans amb un diàleg (Sí / No).
  */
 @Composable
 private fun SessionHeader(
@@ -226,9 +237,27 @@ private fun SessionHeader(
     subtitle: String,
     actionText: String,
     onAction: () -> Unit,
+    confirmText: String? = null,
     simple: Boolean = false,
     onSimpleChange: ((Boolean) -> Unit)? = null,
 ) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    if (confirming && confirmText != null) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            text = { Text(confirmText, style = MaterialTheme.typography.titleMedium) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onAction()
+                }) { Text("Sí") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text("No") }
+            },
+        )
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -244,12 +273,20 @@ private fun SessionHeader(
                 Text(subtitle, style = MaterialTheme.typography.bodySmall)
             }
             if (onSimpleChange != null) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Switch(checked = simple, onCheckedChange = onSimpleChange)
+                // Tota la columna és l'interruptor: TalkBack llegeix "Mode simple" i l'estat
+                Column(
+                    modifier = Modifier
+                        .toggleable(value = simple, role = Role.Switch, onValueChange = onSimpleChange)
+                        .padding(horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Switch(checked = simple, onCheckedChange = null)
                     Text("Mode simple", style = MaterialTheme.typography.labelSmall)
                 }
             }
-            TextButton(onClick = onAction) { Text(actionText) }
+            TextButton(onClick = { if (confirmText != null) confirming = true else onAction() }) {
+                Text(actionText)
+            }
         }
     }
 }
