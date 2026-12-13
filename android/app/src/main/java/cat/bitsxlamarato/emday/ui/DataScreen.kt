@@ -288,9 +288,6 @@ private fun PatientDataView(patientId: String, viewer: String) {
             SummaryCard(t)
 
             EmCard {
-                OriginLegend()
-                HorizontalDivider(color = GridGray)
-
                 ChartTitle("Fatiga", "registrada pel pacient", PatientBlue)
                 FatigueChart(t.days, t.highFatigueThreshold, selected) { selected = it }
 
@@ -308,16 +305,6 @@ private fun PatientDataView(patientId: String, viewer: String) {
                     }
                 }
                 DateAxis(t.from, t.to)
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Info, contentDescription = null, tint = AxisText, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Toca un dia per veure'n el detall.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AxisText,
-                    )
-                }
             }
             selected?.let { i -> t.days.getOrNull(i)?.let { DayDetailCard(it, t.highFatigueThreshold) } }
         }
@@ -415,27 +402,6 @@ private fun SummaryRow(label: String, value: String, valueColor: Color = Color.U
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Text(value, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, color = valueColor)
-    }
-}
-
-/** Explica d'on ve cada dada (requisit: separar pacient i entorn). */
-@Composable
-private fun OriginLegend() {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("D'on ve cada dada", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        LegendItem(PatientBlue, "Pacient", "ho registra la persona a l'app (fatiga, son, estrès, activitat, símptomes)")
-        LegendItem(EnvOrange, "Entorn", "meteo d'Open-Meteo on viu la persona (no ve del pacient)")
-    }
-}
-
-@Composable
-private fun LegendItem(color: Color, title: String, text: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 5.dp).size(8.dp).background(color, CircleShape))
-        Spacer(Modifier.width(8.dp))
-        Text(title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = AxisText)
     }
 }
 
