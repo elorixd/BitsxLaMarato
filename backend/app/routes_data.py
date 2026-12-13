@@ -1,6 +1,6 @@
 """Endpoints del visor de dades (pacient / metge) i de l'export per a una IA externa.
 
-Tot aquí és NOU i no canvia cap endpoint existent. Contracte: docs/API.md i docs/DADES_IA.md.
+Contracte: docs/API.md i docs/DADES_IA.md.
 Es registra a main.py amb app.include_router(router).
 """
 from __future__ import annotations

@@ -111,8 +111,8 @@ Tot implementat amb **numpy** (unes 200 línies), sense caixes negres.
    on el *valor habitual* és la **mediana** de la persona (la seva línia base). Els 3 factors amb aportació positiva més gran (> 0.10) són els **motius**; els 3 amb aportació negativa més gran són els **factors protectors**. Cada un es tradueix a una frase (`describe`).
 4. **Nivell de risc.** `baix` si p < 0.30, `moderat` si 0.30 ≤ p < 0.60, `alt` si p ≥ 0.60 (`RISK_LEVELS` a `config.py`).
 5. **Desencadenants personals** (`sensitivities`). Per a cada factor, quant **multiplica les odds** un canvi típic ("fer 4 °C més de calor", "dormir 2 hores menys"...), per a la persona i per a la mitjana. Això és el que veu la persona com "els teus desencadenants vs la mitjana".
-7. **Perfil del pacient** (`PROFILE_FEATURES`: EDSS, comorbiditats, PHQ-2, GAD-2). No entra al model diari: el model poblacional n'aprèn l'efecte sobre la fatiga de base (pesos ≥ 0) i, per a cada persona, **desplaça el punt de partida** (intercept del prior) del seu model personal. Així una persona nova té prediccions ajustades **des del primer dia**; amb els seus registres, el model aprèn el seu propi nivell i el perfil hi pesa cada cop menys. Pesos apresos (log-odds per desviació estàndard): ànim PHQ-2 +0,31, EDSS +0,25, ansietat GAD-2 +0,15, comorbiditats ~0, el mateix ordre que l'article. Usuari nou (0 dies): AUC 0,922 → **0,927** amb perfil. La millora és modesta perquè la fatiga d'avui ja reflecteix molt el nivell de la persona; amb dades reals l'efecte podria ser més gran.
-6. **Restriccions de signe clíniques** (`NONNEG_FEATURES`). Calor, canvis bruscos de temps, poc son, estrès, sobreesforç i fatiga d'avui **mai** poden fer baixar el risc: el seu pes ha de ser ≥ 0 (Newton projectat). Sense això, amb poques dades el model personal podia aprendre un signe al revés per atzar i el simulador deia coses absurdes ("si dorms menys, et trobaràs millor"). Humitat, pressió i hores de llum es deixen lliures. La restricció **no canvia** l'AUC, ni la calibració, ni la corba d'aprenentatge (comprovat abans i després), i el simulador passa a ser coherent per als 60 pacients.
+6. **Perfil del pacient** (`PROFILE_FEATURES`: EDSS, comorbiditats, PHQ-2, GAD-2). No entra al model diari: el model poblacional n'aprèn l'efecte sobre la fatiga de base (pesos ≥ 0) i, per a cada persona, **desplaça el punt de partida** (intercept del prior) del seu model personal. Així una persona nova té prediccions ajustades **des del primer dia**; amb els seus registres, el model aprèn el seu propi nivell i el perfil hi pesa cada cop menys. Pesos apresos (log-odds per desviació estàndard): ànim PHQ-2 +0,31, EDSS +0,25, ansietat GAD-2 +0,15, comorbiditats ~0, el mateix ordre que l'article. Usuari nou (0 dies): AUC 0,922 → **0,927** amb perfil. La millora és modesta perquè la fatiga d'avui ja reflecteix molt el nivell de la persona; amb dades reals l'efecte podria ser més gran.
+7. **Restriccions de signe clíniques** (`NONNEG_FEATURES`). Calor, canvis bruscos de temps, poc son, estrès, sobreesforç i fatiga d'avui **mai** poden fer baixar el risc: el seu pes ha de ser ≥ 0 (Newton projectat). Sense això, amb poques dades el model personal podia aprendre un signe al revés per atzar i el simulador deia coses absurdes ("si dorms menys, et trobaràs millor"). Humitat, pressió i hores de llum es deixen lliures. La restricció **no canvia** l'AUC, ni la calibració, ni la corba d'aprenentatge (comprovat abans i després), i el simulador passa a ser coherent per als 60 pacients.
 
 ## 6. Avaluació (`backend/scripts/train.py`)
 
@@ -136,6 +136,17 @@ Executeu `python -m scripts.train` i apunteu els números reals per a les diapos
 - Avís de risc **alt** (p ≥ 0,6): precisió 0,90, sensibilitat 0,73. 9 de 60 persones, de risc baix, gairebé mai arriben a "alt".
 - **Més dades sintètiques no ajuden**: de 60 a 480 pacients, 0 de millora; de 2 a 4 anys d'història, +0,01. El model ja és a ~0,01 del sostre teòric d'aquestes dades. Un model més complex (interaccions, boosting) no millora.
 - **El que més aportaria**: dades **reals** (30-60 pacients ja servirien), **millor mesura** (un error de ±2 punts a la fatiga costa 10 vegades més que perdre la meitat dels dies), **sensors** (son, passos, temperatura corporal) i saber què té **previst demà** la persona.
+
+### 6.2 Alerta de canvi de tendència (`backend/app/trend.py`)
+
+Mira si, durant les últimes setmanes (finestra de 21 dies per defecte), la persona té **més dies dolents dels que el seu model personal esperaria** pel temps, el son, l'estrès i l'activitat. No és un diagnòstic: és un suggeriment per comentar-ho a la propera visita.
+
+- **Mètode**: model personal entrenat **només amb els dies d'abans de la finestra**; per a cada dia, residu = (dia dolent? 1 : 0) − probabilitat esperada, i un **CUSUM** d'un sol costat. La "fatiga d'avui" se substitueix pel valor habitual de la persona (si no, el model explicaria la mala ratxa amb la mateixa mala ratxa). No fa servir el símptoma nou > 24 h (això ja és l'alerta clínica).
+- **Paràmetres** (`k = 0,30`, `h = 2,0`, mínim 4 dies dolents), triats amb `python -m scripts.eval_trend` sobre ~40.000 finestres sintètiques:
+  - empitjoraments graduals injectats: **65%** surten com a *consultar* en ≤ 20 dies (mediana 15 dies);
+  - brots sintètics (només 18, xifra orientativa): 61% en ≤ 14 dies, sense fer servir el símptoma nou;
+  - falses alarmes: ~**1 episodi per pacient i any**.
+- Nivells: `consultar`, `observar` o `cap`. A l'app surt a *Dades* (targeta "Evolució") i a la llista de pacients de l'equip clínic. Contracte: `docs/API.md` → `/trend`.
 
 ## 7. Limitacions (cal dir-les al pitch)
 

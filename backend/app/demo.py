@@ -20,7 +20,7 @@ import pandas as pd
 
 from . import config, db
 
-DEMO_PATIENT = "P001"
+DEMO_PATIENT = config.DEMO_PATIENT_ID
 AID_PENDING_DAYS = 240  # ~8 mesos esperant: 60 dies més que el termini legal
 
 # (dies abans d'avui, fatiga, hores de son, estrès, activitat, desencadenants percebuts)

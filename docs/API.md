@@ -800,7 +800,7 @@ Resposta (real, `backend/data/learning_curve.json`):
 
 # Visor de dades i IA externa
 
-Endpoints nous (ia-oriol, tasques 11-12). No canvien cap dels anteriors.
+Endpoints del visor de dades (pacient / metge) i de l'export per a una IA externa (`backend/app/routes_data.py`).
 El format per a la IA externa està documentat a part: **[`docs/DADES_IA.md`](DADES_IA.md)**.
 
 ## GET `/patients/{id}/timeline?days=60&viewer=patient`

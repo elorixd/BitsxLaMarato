@@ -1,6 +1,6 @@
 """API REST per a l'app mòbil (FastAPI).
 
-Arrencar:  uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+Arrencar:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 Documentació interactiva: http://localhost:8000/docs
 Des de l'emulador d'Android, el backend és a http://10.0.2.2:8000
 """
@@ -616,6 +616,6 @@ def research_cost_summary():
 
 
 # ---------------------------------------------------------------- visor de dades + export per a IA externa
-from .routes_data import router as data_router  # noqa: E402  (ia-oriol, tasques 11-12)
+from .routes_data import router as data_router  # noqa: E402
 
 app.include_router(data_router)

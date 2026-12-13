@@ -17,7 +17,7 @@ from app.main import population, weather_for
 
 def main() -> None:
     cleaned = demo.clean_test_data()
-    print(f"Neteja: {cleaned['logs_restored']} registres sintètics restaurats, "
+    print(f"Neteja: {cleaned['logs_restored']} registres de P001 restaurats, "
           f"{cleaned['expenses_removed']} despeses de prova esborrades, consentiments activats.")
     n = demo.apply_scenario()
     logs = db.query_df("SELECT * FROM daily_logs")

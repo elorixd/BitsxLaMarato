@@ -14,7 +14,6 @@ l'objectiu `y` i el fitxer del model poblacional. Així explain() funciona igual
 """
 from __future__ import annotations
 
-from datetime import timedelta
 
 import pandas as pd
 
