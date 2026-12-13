@@ -334,6 +334,32 @@ data class ClinicianPatient(
     @SerializedName("trend_level") val trendLevel: String? = null,
 )
 
+// --- Perfil del pacient (GET/PUT /patients/{id}/profile). Ajusta les prediccions des del primer dia ---
+
+/**
+ * EDSS (discapacitat, 0-10; el posa l'equip d'EM), nombre d'altres malalties cròniques,
+ * PHQ-2 (estat d'ànim, 0-6) i GAD-2 (ansietat, 0-6). null = encara no respost.
+ * notes = missatges suaus si PHQ-2 ≥ 3 o GAD-2 ≥ 3 (parlar-ne amb l'equip d'EM).
+ */
+data class PatientProfile(
+    val edss: Double? = null,
+    val comorbidities: Int? = null,
+    val phq2: Int? = null,
+    val gad2: Int? = null,
+    val complete: Boolean = false,
+    @SerializedName("baseline_shift") val baselineShift: Double? = null,
+    val notes: List<String> = emptyList(),
+    val message: String? = null,
+)
+
+/** Només s'actualitzen els camps no nuls (Gson no envia els null). */
+data class ProfileIn(
+    val edss: Double? = null,           // 0-10
+    val comorbidities: Int? = null,     // 0-20
+    val phq2: Int? = null,              // 0-6
+    val gad2: Int? = null,              // 0-6
+)
+
 // ---------------------------------------------------------------------------
 // Endpoints
 // ---------------------------------------------------------------------------
@@ -422,6 +448,17 @@ interface EmApi {
         @Query("days") days: Int,
         @Query("viewer") viewer: String,
     ): ClinicalSummary
+
+    /** viewer = "patient" o "clinician" (el metge rep 403 si no hi ha consentiment). */
+    @GET("patients/{id}/profile")
+    suspend fun getProfile(
+        @Path("id") id: String,
+        @Query("viewer") viewer: String = "patient",
+    ): PatientProfile
+
+    /** El pacient desa el seu perfil (només els camps no nuls). 422 si un valor és fora de rang. */
+    @PUT("patients/{id}/profile")
+    suspend fun setProfile(@Path("id") id: String, @Body body: ProfileIn): PatientProfile
 }
 
 object ApiClient {

@@ -143,6 +143,9 @@ fun ConsentScreen(
 
         if (readOnly) ConsentReadOnlyNote()
 
+        // Perfil opcional (EDSS, comorbiditats, PHQ-2, GAD-2): el pacient l'omple; el metge només el veu.
+        ProfileCard(patientId = patientId, readOnly = readOnly)
+
         when {
             loading && current == null -> {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
