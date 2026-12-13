@@ -226,7 +226,7 @@ fun LoginScreen(onLogin: (Session) -> Unit) {
     }
 }
 
-// Capçalera tranquil·la: fons verd-blau suau, la cinta de l'EM petita i el nom de l'app.
+// Capçalera tranquil·la: fons verd-blau suau i el nom de l'app.
 @Composable
 private fun LoginHeader() {
     Column(
@@ -238,13 +238,6 @@ private fun LoginHeader() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // "Logo": cinta de l'EM dins d'un cercle blanc
-        Surface(shape = CircleShape, color = Color.White, modifier = Modifier.size(52.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Text("🎗️", fontSize = 24.sp)
-            }
-        }
-        Spacer(Modifier.height(2.dp))
         Text(
             "El meu dia amb EM",
             style = MaterialTheme.typography.headlineSmall,
