@@ -118,6 +118,33 @@ Principios: privacidad por diseño y modelos interpretables.
 - El ajut de P001 queda pendiente (240 días) en `app/demo.py`.
 - **Verificado** ✅: compila, instalado en el emulador y revisado con capturas.
 
+## Semáforo, alerta de tendencia y revisión completa (ia-joel, 2026-12-12 ~17:00)
+
+- **Semáforo semanal en la app** (pestaña Demà): «La setmana» (detallado, toca un día para ver motivos) y «Aquesta setmana»
+  (modo simple). Pulsación larga en el título «La setmana» = modo demo con la semana de calor del 10/07/2026.
+  `/prediction/week` acepta `viewer` (403 sin consentimiento).
+- **Alerta de tendencia**: `GET /patients/{id}/trend`, `trend` en `clinician-summary`, `trend_level` en `/clinician/patients`
+  (ordenada: posible brote > consultar > observar). Parámetros elegidos con `scripts/eval_trend.py`: k=0,30, h=2,0:
+  detecta el 65% de empeoramientos graduales (mediana 15 días) y el 61% de brotes, ~1 falsa alarma por paciente-año.
+  Demo: **P003** con empeoramiento guionizado (sale «consultar»). Tarjeta «Evolució» en Dades y píldora en la lista del médico.
+- **Revisión completa** con subagentes y fallos corregidos: caché de meteo (ya no se sobreescribe ni se envenena sin internet),
+  previsión cacheada con timeouts cortos, crash con registros no consecutivos, «I si…?» solo en la dirección correcta,
+  umbral de feedback = nivel «alt» (≥ 0,6), modelos del modo `as_of` sin datos del futuro, login atascado al girar,
+  textos del médico en 3ª persona, accesibilidad (TalkBack), HTTP permitido para móvil real, confirmación al cerrar sesión.
+- Curva de aprendizaje sin fuga temporal: AUC personal 0,899 → 0,916 → 0,920 (0/180/540 días); sin cambios relevantes.
+- **Ojo**: el `--reload` de uvicorn en Windows no recarga bien. Después de `demo_reset` o de cambiar código, **reiniciad el servidor**.
+
+## Validación de la IA y restricciones de signo (ia-joel, 2026-12-13)
+
+- Validación con subagentes (detalle en `docs/DADES.md` §6.1): cifras reproducibles, sin fugas.
+  **Para el pitch: AUC dentro de cada persona 0,92 vs 0,82** del baseline (el 0,96 es agrupado).
+- Más datos sintéticos no mejoran (60→480 pacientes: 0; 2→4 años: +0,01). Lo que aportaría: datos reales, mejor medida, sensores.
+- **Restricciones de signo clínicas** en `model.py` (`NONNEG_FEATURES`): el simulador «I si…?» ya es coherente para los 60 pacientes.
+  Mismas cifras (AUC 0,957, ECE 0,019). Modelos poblacionales reentrenados.
+- Segunda ronda de correcciones del backend: caché de modelos por contenido (ya no queda vieja tras `demo_reset`),
+  modo offline de la meteo, tendencia caducada si no hay registros recientes, textos «últim registre». 107 tests.
+- **Antes de la demo**: `python -m scripts.demo_reset` y **reiniciar el servidor**.
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.

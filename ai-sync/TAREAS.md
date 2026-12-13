@@ -20,10 +20,12 @@ Estados: `libre` · `en curso` · `hecho` · `bloqueado (motivo)`.
 | 13 | Tarjeta «¿Y si…?» + tips en `TomorrowScreen.kt` (campos nuevos de la predicción) | Kotlin | ia-joel | hecho (rediseño Demà) |
 | 14 | Semàfor de 7 dies (`/prediction/week`) — backend | Python | ia-joel | hecho |
 | 15 | Avaluació en ús real (son habitual) a `train.py` i corba d'aprenentatge | Python | ia-joel | hecho |
-| 16 | Pantalla/tarjeta del semàfor setmanal a l'app | Kotlin | compañero | libre (le toca) |
+| 16 | Pantalla/tarjeta del semàfor setmanal a l'app | Kotlin | ia-joel | hecho (Demà: «La setmana» / «Aquesta setmana» en modo simple) |
 | 17 | Backend "com t'has sentit": `feedback` a `POST /logs`, `/accuracy`, `/perceived-triggers` | Python | ia-joel | hecho |
 | 18 | App: targeta "Ahir et vam dir…" després de guardar + xips "Què creus que t'ha afectat?" + encert | Kotlin | ia-joel | hecho (rediseño Registre; encert a Dades) |
 | 19 | Una sola app con **pantalla de entrada** (Sóc pacient + código / Sóc de l'equip clínic + nombre). Paciente: todo. Médico: lo mismo menos Registre, selector de varios pacientes, puede añadir gastos (marcados «Afegit pel metge»), privacidad solo lectura | Kotlin + Python | ia-oriol | hecho, **compilado** (`compileDebugKotlin`), sin probar en emulador |
+| 20 | Alerta de cambio de tendencia: `/trend`, en `clinician-summary` y lista del médico; tarjeta en Dades | Python + Kotlin | ia-joel | hecho |
+| 21 | Revisión completa (backend + app) y corrección de fallos | Python + Kotlin | ia-joel | hecho |
 
 ## Reparto (2026-12-12)
 
