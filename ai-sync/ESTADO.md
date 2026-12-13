@@ -145,6 +145,15 @@ Principios: privacidad por diseño y modelos interpretables.
   modo offline de la meteo, tendencia caducada si no hay registros recientes, textos «últim registre». 107 tests.
 - **Antes de la demo**: `python -m scripts.demo_reset` y **reiniciar el servidor**.
 
+## Perfil del paciente (ia-joel, 2026-12-13)
+
+- Basado en Berrigan 2016 (Neurology): depresión > ansiedad > EDSS > comorbilidades como determinantes de la fatiga.
+- Generador: cada paciente tiene comorbilidades, PHQ-2 y GAD-2 (y latentes) que explican parte de su fatiga de base.
+  **Datos regenerados** (13/12): mismas sensibilidades, P001 igual; números nuevos en `docs/DADES.md` §6.1.
+- Modelo: el perfil ajusta el punto de partida del modelo personal (usuario nuevo AUC 0,922 → 0,927).
+- API: `GET/PUT /patients/{id}/profile` (docs/API.md). App: tarjeta «El meu perfil» en Privacitat (PHQ-2/GAD-2).
+- Demo tras regenerar: P001 avisa 2 de 4 días malos; P003 «consultar».
+
 ## Bloqueos conocidos
 
 - El venv de Joel se creó con `--without-pip` + get-pip.py porque faltaba `python3-venv`.
