@@ -55,6 +55,7 @@ En un `422` "manual" (despeses), `detail` és un text: `{"detail": "Cal indicar 
 | GET | `/patients/{id}/accuracy?days=30` | Com encerta l'app amb la persona (prediccions vs com s'ha sentit) | no |
 | GET | `/patients/{id}/perceived-triggers` | El que la persona creu que l'afecta vs el que diuen les dades | no |
 | GET | `/patients/{id}/trend?viewer=patient&window=21` | Canvi de tendència: les últimes setmanes, més dies dolents dels que esperaria el model? (`consultar` / `observar` / `cap`; `viewer=clinician` exigeix consentiment). També ve dins de `clinician-summary` (`trend`) | `trend` |
+| GET / PUT | `/patients/{id}/profile` | Perfil (EDSS, comorbiditats, PHQ-2, GAD-2): ajusta les prediccions des del primer dia | `getProfile` / `setProfile` |
 | GET | `/model/learning-curve` | Encert del model segons els dies de registre | no |
 | GET | `/patients/{id}/timeline?days=60&viewer=patient` | Visor: dades dia a dia, **pacient** vs **entorn** (`viewer=clinician` exigeix consentiment) | `timeline` |
 | GET | `/clinician/patients` | Pacients que comparteixen dades amb l'equip clínic (amb `trend_level`) | `clinicianPatients` |
@@ -456,6 +457,28 @@ Resposta (P001, real; s'han omès items):
   - `sobrevalorat`: "Sovint assenyales {X} (43% dels dies dolents), però a les teves dades no hi té gaire efecte en com et trobes l'endemà."
   - `coincideix`: "Coincidim: {X} t'afecta i tu també ho notes."
 - Amb menys de 5 dies dolents amb xips: `enough_data: false` i un únic insight "Encara no hi ha prou dies…".
+
+
+## GET / PUT `/patients/{id}/profile`
+
+Perfil del pacient (opcional): **EDSS**, nombre d'**altres malalties cròniques**, cribratge d'**ànim PHQ-2** (0-6) i d'**ansietat GAD-2** (0-6). Ajusta el **punt de partida** del model personal perquè les prediccions siguin bones des del primer dia (Berrigan et al., *Neurology* 2016: la depressió és el factor que més pesa en la fatiga). Amb els registres, el model aprèn el nivell de la persona i el perfil hi pesa cada cop menys.
+
+- `GET ?viewer=patient|clinician` — el metge necessita consentiment (`403` si no n'hi ha). `404` si el pacient no existeix.
+- `PUT` amb cos `{"edss"?: 0-10, "comorbidities"?: 0-20, "phq2"?: 0-6, "gad2"?: 0-6}`. Només s'actualitzen els camps enviats. `422` si un valor és fora de rang.
+
+```json
+{
+  "edss": 2.0, "comorbidities": 0, "phq2": 1, "gad2": 2,
+  "complete": true,
+  "baseline_shift": -0.13,
+  "notes": [],
+  "message": "El teu perfil ajusta les prediccions des del primer dia; amb els teus registres, el model aprèn el teu propi nivell i el perfil hi pesa cada cop menys."
+}
+```
+
+- `baseline_shift`: quant desplaça el perfil el punt de partida (log-odds; positiu = més risc de base).
+- `notes`: missatges amables si PHQ-2 ≥ 3 o GAD-2 ≥ 3 (cribratge positiu): suggereixen parlar-ne amb l'equip d'EM.
+- PHQ-2: 2 preguntes ("poc interès o plaer per fer coses", "sentir-se trist/a, deprimit/da o sense esperança"); GAD-2: 2 preguntes ("nerviós/osa o ansiós/osa", "no poder deixar de preocupar-se"). Cada resposta 0-3 (gens / alguns dies / més de la meitat dels dies / gairebé cada dia) sobre les últimes 2 setmanes. L'app envia la suma de cada parell.
 
 ## GET `/patients/{id}/trend?viewer=patient&window=21`
 

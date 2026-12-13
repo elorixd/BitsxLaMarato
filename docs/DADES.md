@@ -49,7 +49,9 @@ Cada pacient té dades demogràfiques (2/3 dones, edat ~N(42, 10), EDSS entre 0 
 | Efecte de l'**estrès** | Estrès del dia (més alt entre setmana) | |
 | Efecte del **sobreesforç** | Activitat d'ahir per sobre de 6/10 → patró **"boom-bust"** (un dia que et passes, l'endemà ho pagues) | |
 | **Arrossegament** de fatiga | La fatiga d'ahir influeix en la d'avui | |
-| Nivell basal | Més alt com més alt és l'EDSS | |
+| Nivell basal | Més alt com més alt és l'EDSS, la **depressió**, l'**ansietat** i el nombre d'**altres malalties cròniques** (perfil, vegeu sota) | Berrigan et al. 2016 |
+
+**Perfil del pacient** (Berrigan et al., *Neurology* 2016, n = 949): la fatiga en EM s'associa sobretot amb els símptomes de **depressió** (β estandarditzat 0,45), després l'**ansietat** (0,18), la **discapacitat** EDSS (0,13) i el nombre d'**altres malalties cròniques** (0,12). Cada pacient sintètic té una depressió i una ansietat latents (correlacionades entre elles i amb l'EDSS i les comorbiditats, com al model de camins de l'article) que expliquen part de les diferències de fatiga de base entre persones (la dispersió total no canvia). El que la persona respon a l'app és una mesura breu i sorollosa: **PHQ-2** (ànim, 0-6) i **GAD-2** (ansietat, 0-6), qüestionaris de domini públic; ~20% i ~40% puntuen ≥ 3, com a l'article. Les comorbiditats segueixen la distribució de l'article (43% cap, 29% una, 16% dues...).
 
 El **pacient de demo `P001`** està fixat perquè l'exemple sigui clar: dona, 38 anys, EDSS 2.0, adherència 95%, **molt sensible a la calor** (llindar 24 °C) i **al son**.
 
@@ -109,7 +111,8 @@ Tot implementat amb **numpy** (unes 200 línies), sense caixes negres.
    on el *valor habitual* és la **mediana** de la persona (la seva línia base). Els 3 factors amb aportació positiva més gran (> 0.10) són els **motius**; els 3 amb aportació negativa més gran són els **factors protectors**. Cada un es tradueix a una frase (`describe`).
 4. **Nivell de risc.** `baix` si p < 0.30, `moderat` si 0.30 ≤ p < 0.60, `alt` si p ≥ 0.60 (`RISK_LEVELS` a `config.py`).
 5. **Desencadenants personals** (`sensitivities`). Per a cada factor, quant **multiplica les odds** un canvi típic ("fer 4 °C més de calor", "dormir 2 hores menys"...), per a la persona i per a la mitjana. Això és el que veu la persona com "els teus desencadenants vs la mitjana".
-6. **Restriccions de signe clíniques** (`NONNEG_FEATURES`). Calor, canvis bruscos de temps, poc son, estrès, sobreesforç i fatiga d'avui **mai** poden fer baixar el risc: el seu pes ha de ser ≥ 0 (Newton projectat). Sense això, amb poques dades el model personal podia aprendre un signe al revés per atzar i el simulador deia coses absurdes ("si dorms menys, et trobaràs millor"). Humitat, pressió i hores de llum es deixen lliures. La restricció **no canvia** l'AUC (0,957), ni la calibració (ECE 0,019), ni la corba d'aprenentatge, i el simulador passa a ser coherent per als 60 pacients.
+7. **Perfil del pacient** (`PROFILE_FEATURES`: EDSS, comorbiditats, PHQ-2, GAD-2). No entra al model diari: el model poblacional n'aprèn l'efecte sobre la fatiga de base (pesos ≥ 0) i, per a cada persona, **desplaça el punt de partida** (intercept del prior) del seu model personal. Així una persona nova té prediccions ajustades **des del primer dia**; amb els seus registres, el model aprèn el seu propi nivell i el perfil hi pesa cada cop menys. Pesos apresos (log-odds per desviació estàndard): ànim PHQ-2 +0,31, EDSS +0,25, ansietat GAD-2 +0,15, comorbiditats ~0, el mateix ordre que l'article. Usuari nou (0 dies): AUC 0,922 → **0,927** amb perfil. La millora és modesta perquè la fatiga d'avui ja reflecteix molt el nivell de la persona; amb dades reals l'efecte podria ser més gran.
+6. **Restriccions de signe clíniques** (`NONNEG_FEATURES`). Calor, canvis bruscos de temps, poc son, estrès, sobreesforç i fatiga d'avui **mai** poden fer baixar el risc: el seu pes ha de ser ≥ 0 (Newton projectat). Sense això, amb poques dades el model personal podia aprendre un signe al revés per atzar i el simulador deia coses absurdes ("si dorms menys, et trobaràs millor"). Humitat, pressió i hores de llum es deixen lliures. La restricció **no canvia** l'AUC, ni la calibració, ni la corba d'aprenentatge (comprovat abans i després), i el simulador passa a ser coherent per als 60 pacients.
 
 ## 6. Avaluació (`backend/scripts/train.py`)
 
@@ -127,7 +130,7 @@ Executeu `python -m scripts.train` i apunteu els números reals per a les diapos
 
 ### 6.1 Validació (12/12/2026)
 
-- **Reproduïble**: baseline 0,900 · poblacional 0,928 · personal 0,959 (0,957 en ús real, sense saber el son d'aquesta nit) · ECE 0,019 · correlació calor apresa vs real 0,89 · pseudobrot 0,93 (només calor: 0,82). Sense fuites de dades.
+- **Reproduïble** (dades amb perfil, 13/12/2026): baseline 0,897 · poblacional 0,922 · personal 0,960 (0,958 en ús real, sense saber el son d'aquesta nit) · ECE 0,027 · correlació calor apresa vs real 0,88 · pseudobrot 0,935 (només calor: 0,823) · usuari nou 0,922 → 0,927 amb perfil. Corba d'aprenentatge dins de cada persona: 0,896 (dia 0) → 0,918 (1 any). Sense fuites de dades.
 - **Xifra honesta per al pitch: l'AUC dins de cada persona** (distingeix els seus dies bons dels dolents): **0,92 vs 0,82** del baseline. L'AUC "agrupat" (0,96) també premia distingir persones i estacions.
 - Avís de risc **alt** (p ≥ 0,6): precisió 0,90, sensibilitat 0,73. 9 de 60 persones, de risc baix, gairebé mai arriben a "alt".
 - **Més dades sintètiques no ajuden**: de 60 a 480 pacients, 0 de millora; de 2 a 4 anys d'història, +0,01. El model ja és a ~0,01 del sostre teòric d'aquestes dades. Un model més complex (interaccions, boosting) no millora.
@@ -155,3 +158,7 @@ Executeu `python -m scripts.train` i apunteu els números reals per a les diapos
 - **BRAINTEASER ALS & MS datasets.** Zenodo, registre 14857741; *Scientific Data* (2025); https://zenodo.org/records/23600219 — treball relacionat i possible validació futura.
 - **Floodlight Open** (Roche), via Synapse — proves funcionals amb mòbil en EM.
 - **Open-Meteo** — https://open-meteo.com (Historical Weather API i Forecast API).
+- **Berrigan LI, et al.** Health-related quality of life in multiple sclerosis: direct and indirect effects of comorbidity. *Neurology* 2016;86:1–8. Determinants de la fatiga (depressió, ansietat, EDSS, comorbiditats) i escala de fatiga diària validada (D-FIS).
+- **Zhang T, et al.** Effects of physical comorbidities on disability progression in multiple sclerosis. *Neurology* 2018;90:e1–9. Cada comorbiditat afegeix +0,18 punts d'EDSS (cardiopatia isquèmica +0,31, epilèpsia +0,68): context per a l'equip clínic.
+- **Calabrese M, et al.** "Better explanations" in multiple sclerosis diagnostic workup. *Neurology* 2019;92:e1–11. Malalties que imiten l'EM: per això l'app parteix d'un diagnòstic confirmat i deriva qualsevol símptoma nou.
+- **Kroenke K, et al.** PHQ-2 (2003) i GAD-2 (2007): cribratges breus d'ànim i ansietat, de domini públic.

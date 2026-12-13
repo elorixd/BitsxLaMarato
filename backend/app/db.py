@@ -19,7 +19,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS patients (
     patient_id TEXT PRIMARY KEY,
     sex TEXT, age INTEGER, edss REAL,
-    latitude REAL, longitude REAL
+    latitude REAL, longitude REAL,
+    comorbidities INTEGER,   -- nombre d'altres malalties cròniques (perfil, opcional)
+    phq2 INTEGER,            -- cribratge d'ànim PHQ-2 (0-6, opcional)
+    gad2 INTEGER             -- cribratge d'ansietat GAD-2 (0-6, opcional)
 );
 CREATE TABLE IF NOT EXISTS daily_logs (
     patient_id TEXT NOT NULL,
@@ -85,7 +88,10 @@ CREATE TABLE IF NOT EXISTS prediction_log (
 
 # Columnes afegides després de la primera versió: s'afegeixen a les BD antigues
 MIGRATIONS = [("daily_logs", "perceived_triggers", "TEXT DEFAULT ''"),
-              ("expenses", "source", "TEXT DEFAULT 'sintetic'")]
+              ("expenses", "source", "TEXT DEFAULT 'sintetic'"),
+              ("patients", "comorbidities", "INTEGER"),
+              ("patients", "phq2", "INTEGER"),
+              ("patients", "gad2", "INTEGER")]
 
 
 @contextmanager
@@ -118,7 +124,9 @@ def load_synthetic(tables: dict[str, pd.DataFrame], path=None, seed_consents: bo
         for t in ["patients", "daily_logs", "expenses", "aid_applications", "consents", "prediction_log",
                   "external_predictions"]:
             con.execute(f"DELETE FROM {t}")
-        p = tables["patients"][["patient_id", "sex", "age", "edss"]].copy()
+        cols = [c for c in ["patient_id", "sex", "age", "edss", "comorbidities", "phq2", "gad2"]
+                if c in tables["patients"].columns]
+        p = tables["patients"][cols].copy()
         p["latitude"], p["longitude"] = config.DEFAULT_LAT, config.DEFAULT_LON
         p.to_sql("patients", con, if_exists="append", index=False)
         for name in ["daily_logs", "expenses", "aid_applications"]:
@@ -146,3 +154,20 @@ def execute(sql: str, params=(), path=None) -> int:
     with connect(path) as con:
         cur = con.execute(sql, params)
         return cur.lastrowid
+
+
+PROFILE_COLS = ["edss", "comorbidities", "phq2", "gad2"]
+
+
+def patient_profiles(path=None) -> pd.DataFrame:
+    """Perfil de tots els pacients (patient_id + EDSS, comorbiditats, PHQ-2, GAD-2; pot tenir buits)."""
+    return query_df("SELECT patient_id, " + ", ".join(PROFILE_COLS) + " FROM patients", path=path)
+
+
+def patient_profile(patient_id: str, path=None) -> dict:
+    """Perfil d'un pacient com a dict (valors None si no s'han informat)."""
+    df = query_df("SELECT " + ", ".join(PROFILE_COLS) + " FROM patients WHERE patient_id = ?", (patient_id,), path=path)
+    if df.empty:
+        return {c: None for c in PROFILE_COLS}
+    row = df.iloc[0]
+    return {c: (None if pd.isna(row[c]) else float(row[c]) if c == "edss" else int(row[c])) for c in PROFILE_COLS}

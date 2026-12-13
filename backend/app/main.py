@@ -51,8 +51,9 @@ def bootstrap() -> None:
 
 
 def train_population() -> PopulationModel:
+    """Model poblacional + efecte del perfil (EDSS, comorbiditats, PHQ-2, GAD-2) sobre la fatiga de base."""
     logs = db.query_df("SELECT * FROM daily_logs")
-    return PopulationModel.train(build_training_table(logs, weather_for(logs)))
+    return PopulationModel.train(build_training_table(logs, weather_for(logs)), profiles=db.patient_profiles())
 
 
 def weather_for(logs: pd.DataFrame) -> pd.DataFrame:
@@ -84,21 +85,28 @@ def _logs_key(logs: pd.DataFrame) -> str:
 
 
 def _model_key(patient_id: str, logs: pd.DataFrame) -> tuple:
-    """Arguments de personal_model / uhthoff_model per a aquests registres (ja filtrats per as_of si cal)."""
-    return patient_id, len(logs), str(logs["date"].max()) if len(logs) else "", _logs_key(logs)
+    """Arguments de personal_model / uhthoff_model per a aquests registres (ja filtrats per as_of si cal).
+
+    Inclou el perfil: si la persona l'actualitza, el model personal es torna a calcular.
+    """
+    profile_key = tuple(db.patient_profile(patient_id).values())
+    return patient_id, len(logs), str(logs["date"].max()) if len(logs) else "", _logs_key(logs), profile_key
 
 
 @lru_cache(maxsize=256)
-def personal_model(patient_id: str, n_logs: int, last_date: str, logs_key: str) -> PersonalModel:
-    """Es re-entrena automàticament quan canvien els registres (clau de la caché: _model_key).
+def personal_model(patient_id: str, n_logs: int, last_date: str, logs_key: str,
+                   profile_key: tuple = ()) -> PersonalModel:
+    """Es re-entrena automàticament quan canvien els registres o el perfil (clau de la caché: _model_key).
 
     Només fa servir registres fins a last_date: així el mode demo (?as_of=) no veu dades del futur.
+    El perfil ajusta el punt de partida (sobretot útil els primers dies).
     """
+    profile = db.patient_profile(patient_id)
     logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date <= ?", (patient_id, last_date))
     if len(logs) < 2:
-        return PersonalModel.train(population(), pd.DataFrame())
+        return PersonalModel.train(population(), pd.DataFrame(), profile=profile)
     table = build_training_table(logs, weather_for(logs))
-    return PersonalModel.train(population(), table)
+    return PersonalModel.train(population(), table, profile=profile)
 
 
 @lru_cache(maxsize=1)
@@ -107,7 +115,8 @@ def uhthoff_population() -> PopulationModel:
 
 
 @lru_cache(maxsize=256)
-def uhthoff_model(patient_id: str, n_logs: int, last_date: str, logs_key: str) -> PersonalModel:
+def uhthoff_model(patient_id: str, n_logs: int, last_date: str, logs_key: str,
+                  profile_key: tuple = ()) -> PersonalModel:
     """Model personal de pseudobrot (mateixa idea que personal_model, també fins a last_date)."""
     logs = db.query_df("SELECT * FROM daily_logs WHERE patient_id = ? AND date <= ?", (patient_id, last_date))
     if len(logs) < 2:
@@ -181,6 +190,14 @@ class AidIn(BaseModel):
     monthly_amount_eur: float | None = None
 
 
+class ProfileIn(BaseModel):
+    """Perfil (opcional): ajusta les prediccions des del primer dia (veure docs/DADES.md)."""
+    edss: float | None = Field(None, ge=0, le=10, description="Discapacitat (EDSS), normalment la posa l'equip")
+    comorbidities: int | None = Field(None, ge=0, le=20, description="Nombre d'altres malalties cròniques")
+    phq2: int | None = Field(None, ge=0, le=6, description="Cribratge d'ànim PHQ-2 (2 preguntes, 0-3 cadascuna)")
+    gad2: int | None = Field(None, ge=0, le=6, description="Cribratge d'ansietat GAD-2 (2 preguntes, 0-3 cadascuna)")
+
+
 class ConsentIn(BaseModel):
     personal_use: bool = True
     share_with_clinician: bool = False
@@ -249,6 +266,43 @@ def get_patient(patient_id: str):
     p = _require_patient(patient_id)
     logs = db.query_df("SELECT date FROM daily_logs WHERE patient_id = ?", (patient_id,))
     return {**p, "n_logs": len(logs), "streak_days": _streak(logs["date"].tolist(), date.today())}
+
+
+def _profile_response(patient_id: str) -> dict:
+    prof = db.patient_profile(patient_id)
+    notes = []
+    if prof["phq2"] is not None and prof["phq2"] >= 3:
+        notes.append("Les teves respostes sobre l'ànim indiquen que potser estàs passant una època difícil. "
+                     "Val la pena comentar-ho amb el teu equip d'EM: té tractament i també ajuda amb la fatiga.")
+    if prof["gad2"] is not None and prof["gad2"] >= 3:
+        notes.append("Les teves respostes sobre l'ansietat són altes. En pots parlar amb el teu equip d'EM.")
+    model = personal_model(*_model_key(patient_id, db.query_df(
+        "SELECT * FROM daily_logs WHERE patient_id = ? ORDER BY date", (patient_id,))))
+    complete = all(v is not None for v in prof.values())
+    return {**prof, "complete": complete,
+            "baseline_shift": round(model.profile_offset, 3),
+            "notes": notes,
+            "message": ("El teu perfil ajusta les prediccions des del primer dia; amb els teus registres, "
+                        "el model aprèn el teu propi nivell i el perfil hi pesa cada cop menys.")}
+
+
+@app.get("/patients/{patient_id}/profile")
+def get_profile(patient_id: str, viewer: Literal["patient", "clinician"] = "patient"):
+    """Perfil del pacient (EDSS, comorbiditats, PHQ-2, GAD-2). El metge el veu si hi ha consentiment."""
+    _require_patient(patient_id)
+    _require_clinician_consent(patient_id, viewer)
+    return _profile_response(patient_id)
+
+
+@app.put("/patients/{patient_id}/profile")
+def set_profile(patient_id: str, p: ProfileIn):
+    """Desa el perfil. Només s'actualitzen els camps enviats (els que són null es deixen com estaven)."""
+    _require_patient(patient_id)
+    fields = {k: v for k, v in p.model_dump().items() if v is not None}
+    if fields:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        db.execute(f"UPDATE patients SET {sets} WHERE patient_id = ?", (*fields.values(), patient_id))
+    return _profile_response(patient_id)
 
 
 @app.post("/patients/{patient_id}/logs")

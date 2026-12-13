@@ -13,6 +13,14 @@ calibrades amb la literatura (veure docs/DADES.md):
 Cada pacient té la SEVA sensibilitat a cada factor (paràmetres "veritables"
 guardats a patients.csv). Així podem comprovar si el model les redescobreix.
 
+PERFIL del pacient (Berrigan et al., Neurology 2016; n = 949): la fatiga de base
+depèn dels símptomes de depressió (β estandarditzat 0,45), d'ansietat (0,18), de la
+discapacitat EDSS (0,13) i del nombre d'altres malalties cròniques (0,12). Ho
+simulem així: cada pacient té una depressió/ansietat latents (correlacionades
+entre elles i amb l'EDSS i les comorbiditats, com al model de camins de l'article)
+que desplacen la seva fatiga base. El que la persona respon a l'app (PHQ-2 i GAD-2,
+0-6) és una mesura sorollosa i discreta d'aquests latents.
+
 Sortida (backend/data/synthetic/):
   patients.csv, daily_logs.csv, expenses.csv, aid_applications.csv
 """
@@ -68,6 +76,7 @@ def make_patients(n: int, rng: np.random.Generator) -> pd.DataFrame:
             }
         )
     df = pd.DataFrame(rows)
+    _add_profile(df, rng.spawn(1)[0])  # RNG fill: no canvia els paràmetres de sempre
     # Pacient de la demo: molt sensible a la calor i al son, perquè l'exemple sigui clar
     demo = df["patient_id"] == config.DEMO_PATIENT_ID
     df.loc[demo, ["sex", "age", "edss", "adherence"]] = ["F", 38, 2.0, 0.95]
@@ -76,7 +85,49 @@ def make_patients(n: int, rng: np.random.Generator) -> pd.DataFrame:
     # ...i creu que el que l'afecta és l'estrès (la demo mostra el desajust: la dada diu calor)
     # (en realitat l'estrès gairebé no l'afecta)
     df.loc[demo, ["true_belief_bias", "true_b_stress"]] = ["estres", 0.05]
+    # Perfil de la demo: cap altra malaltia crònica, ànim i ansietat lleus (fatiga base fixada a dalt)
+    df.loc[demo, ["comorbidities", "phq2", "gad2"]] = [0, 1, 2]
     return df
+
+
+# Efecte del perfil sobre la fatiga de base, en log-odds per desviació estàndard
+# (proporcional als β estandarditzats de Berrigan 2016 sobre la fatiga diària, D-FIS)
+PROFILE_EFFECTS = {"depression": 0.45, "anxiety": 0.18, "comorbidity": 0.12}
+# Distribució del nombre de comorbiditats físiques (Berrigan 2016, taula 2: 0, 1, 2, 3, >=4)
+COMORBIDITY_P = [0.427, 0.294, 0.157, 0.080, 0.042]
+
+
+def _z(x) -> np.ndarray:
+    """Estandarditza (mitjana 0, desviació 1); amb 1 sol pacient o sense variació, tot 0."""
+    x = np.asarray(x, float)
+    sd = x.std()
+    return (x - x.mean()) / sd if len(x) > 1 and sd > 0 else np.zeros_like(x)
+
+
+def _add_profile(df: pd.DataFrame, prof: np.random.Generator) -> None:
+    """Afegeix el perfil (comorbiditats, PHQ-2, GAD-2) i el seu efecte a true_intercept."""
+    n = len(df)
+    com = prof.choice(len(COMORBIDITY_P), size=n, p=COMORBIDITY_P).astype(float)
+    z_edss = _z(df["edss"])
+    z_com = _z(com)
+    # Depressió i ansietat latents: depenen de l'EDSS i les comorbiditats (camins de l'article)
+    # i estan correlacionades entre elles (~0,5)
+    shared = prof.normal(size=n)
+    z_dep = 0.27 * z_edss + 0.14 * z_com + 0.65 * shared + 0.70 * prof.normal(size=n)
+    z_anx = -0.15 * z_edss + 0.08 * z_com + 0.65 * shared + 0.75 * prof.normal(size=n)
+    z_dep, z_anx = _z(z_dep), _z(z_anx)
+    df["comorbidities"] = com.astype(int)
+    # Respostes a l'app (0-6). ~21% PHQ-2 >= 3 i ~39% GAD-2 >= 3, com a l'article
+    df["phq2"] = np.clip(np.round(1.3 + 1.6 * z_dep + prof.normal(0, 0.6, n)), 0, 6).astype(int)
+    df["gad2"] = np.clip(np.round(2.0 + 1.8 * z_anx + prof.normal(0, 0.6, n)), 0, 6).astype(int)
+    df["true_z_depression"], df["true_z_anxiety"] = z_dep, z_anx
+    # El perfil EXPLICA part de les diferències de fatiga de base entre persones, però no les fa més
+    # grans: reescalem perquè la dispersió total sigui la mateixa que sense perfil.
+    old = df["true_intercept"].to_numpy(float)
+    dev = (old - old.mean()) + (PROFILE_EFFECTS["depression"] * z_dep + PROFILE_EFFECTS["anxiety"] * z_anx
+                                + PROFILE_EFFECTS["comorbidity"] * z_com)
+    scale = old.std() / dev.std() if len(old) > 1 and dev.std() > 0 else 1.0
+    df["true_intercept"] = old.mean() + dev * scale
 
 
 def _perceived_triggers(p, fatigue: int, contrib: dict[str, float], prng: np.random.Generator) -> str:

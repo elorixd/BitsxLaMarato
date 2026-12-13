@@ -33,6 +33,15 @@ PERSONAL_PRIOR_STRENGTH = 8.0  # com més gran, més s'assembla al poblacional (
 NONNEG_FEATURES = ["heat", "temp_jump", "cold_drop", "sleep_deficit", "sleep_tonight_deficit",
                    "stress", "overexertion", "fatigue_today"]
 
+# PERFIL del pacient (no canvia d'un dia per l'altre): EDSS, nombre d'altres malalties cròniques,
+# cribratge d'ànim (PHQ-2, 0-6) i d'ansietat (GAD-2, 0-6). Berrigan et al. 2016: la depressió és el
+# factor que més pesa en la fatiga, seguit de l'ansietat, la discapacitat i les comorbiditats.
+# El perfil NO entra al model diari: ajusta el PUNT DE PARTIDA (intercept) del model personal,
+# perquè una persona nova tingui prediccions ajustades des del primer dia. Amb els seus registres,
+# el model personal aprèn el seu propi nivell i el perfil pesa cada cop menys.
+# Tots >= 0: més depressió, ansietat, comorbiditats o EDSS mai fan baixar el risc.
+PROFILE_FEATURES = ["edss", "comorbidities", "phq2", "gad2"]
+
 
 def _sigmoid(z):
     return 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
@@ -41,9 +50,10 @@ def _sigmoid(z):
 def _nonneg_mask(d: int) -> np.ndarray:
     """Màscara (amb l'intercept a la posició 0) dels pesos que han de ser >= 0."""
     mask = np.zeros(d, bool)
-    if d == len(FEATURES) + 1:
+    if d in (len(FEATURES) + 1, len(FEATURES) + 1 + len(PROFILE_FEATURES)):
         for f in NONNEG_FEATURES:
             mask[1 + FEATURES.index(f)] = True
+        mask[len(FEATURES) + 1:] = True  # pesos del perfil (si n'hi ha)
     return mask
 
 
@@ -135,17 +145,57 @@ class Scaler:
         return np.hstack([np.ones((len(Z), 1)), Z])
 
 
+def profile_frame(profiles: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Perfils (patient_id + PROFILE_FEATURES) amb els valors que falten omplerts amb la mitjana."""
+    if profiles is None or len(profiles) == 0 or not set(PROFILE_FEATURES) <= set(profiles.columns):
+        return None
+    p = profiles[["patient_id"] + PROFILE_FEATURES].copy()
+    for f in PROFILE_FEATURES:
+        p[f] = pd.to_numeric(p[f], errors="coerce")
+        p[f] = p[f].fillna(p[f].mean() if p[f].notna().any() else 0.0)
+    return p
+
+
 @dataclass
 class PopulationModel:
     scaler: Scaler
     w: np.ndarray
     cov: np.ndarray | None = None  # covariància a posteriori dels pesos (Laplace); None en models antics
+    # Perfil (opcional): pes de cada variable del perfil sobre el punt de partida del model personal
+    profile_w: np.ndarray | None = None
+    profile_mean: np.ndarray | None = None
+    profile_std: np.ndarray | None = None
 
     @classmethod
-    def train(cls, table: pd.DataFrame, lam: float = 1.0) -> "PopulationModel":
+    def train(cls, table: pd.DataFrame, lam: float = 1.0,
+              profiles: pd.DataFrame | None = None) -> "PopulationModel":
+        """Model poblacional. Si es donen `profiles` (patient_id + PROFILE_FEATURES), també n'aprèn
+        l'efecte sobre la fatiga de base (columnes constants per pacient, ajustades conjuntament)."""
         scaler = Scaler.fit(table)
-        w, cov = fit_logistic_with_cov(scaler.transform(table), table["y"].to_numpy(float), lam=lam)
-        return cls(scaler, w, cov)
+        X = scaler.transform(table)
+        y = table["y"].to_numpy(float)
+        prof = profile_frame(profiles)
+        if prof is None:
+            w, cov = fit_logistic_with_cov(X, y, lam=lam)
+            return cls(scaler, w, cov)
+        P = table[["patient_id"]].merge(prof, on="patient_id", how="left")[PROFILE_FEATURES]
+        P = P.fillna(prof[PROFILE_FEATURES].mean()).to_numpy(float)
+        pmean, pstd = P.mean(axis=0), P.std(axis=0)
+        pstd[pstd == 0] = 1.0
+        w_full, cov_full = fit_logistic_with_cov(np.hstack([X, (P - pmean) / pstd]), y, lam=lam)
+        d = X.shape[1]
+        return cls(scaler, w_full[:d], cov_full[:d, :d], w_full[d:], pmean, pstd)
+
+    def profile_offset(self, profile: dict | None) -> float:
+        """Quant desplaça el perfil d'una persona el seu punt de partida (log-odds). 0 si no n'hi ha."""
+        if self.profile_w is None or not profile:
+            return 0.0
+        vals = []
+        for i, f in enumerate(PROFILE_FEATURES):
+            v = profile.get(f)
+            vals.append(self.profile_mean[i] if v is None or pd.isna(v) else float(v))
+        z = (np.array(vals) - self.profile_mean) / self.profile_std
+        return float(z @ self.profile_w)
 
     def predict(self, df_or_row) -> np.ndarray:
         return _sigmoid(self.scaler.transform(df_or_row) @ self.w)
@@ -155,6 +205,9 @@ class PopulationModel:
              "std": self.scaler.std.tolist(), "w": self.w.tolist()}
         if self.cov is not None:
             d["cov"] = self.cov.tolist()
+        if self.profile_w is not None:
+            d["profile"] = {"features": PROFILE_FEATURES, "w": self.profile_w.tolist(),
+                            "mean": self.profile_mean.tolist(), "std": self.profile_std.tolist()}
         path.write_text(json.dumps(d, indent=2))
 
     @classmethod
@@ -162,6 +215,10 @@ class PopulationModel:
         d = json.loads(path.read_text())
         assert d["features"] == FEATURES, "Les features han canviat: torna a entrenar (scripts/train.py)"
         cov = np.array(d["cov"]) if d.get("cov") is not None else None  # els JSON antics no en tenen
+        prof = d.get("profile")
+        if prof is not None and prof.get("features") == PROFILE_FEATURES:
+            return cls(Scaler(np.array(d["mean"]), np.array(d["std"])), np.array(d["w"]), cov,
+                       np.array(prof["w"]), np.array(prof["mean"]), np.array(prof["std"]))
         return cls(Scaler(np.array(d["mean"]), np.array(d["std"])), np.array(d["w"]), cov)
 
 
@@ -172,20 +229,26 @@ class PersonalModel:
     n_days: int
     baseline: dict = field(default_factory=dict)  # valors habituals de la persona
     cov: np.ndarray | None = None  # covariància a posteriori dels pesos (Laplace)
+    profile_offset: float = 0.0  # quant ha desplaçat el perfil el punt de partida (log-odds)
 
     @classmethod
     def train(cls, pop: PopulationModel, table: pd.DataFrame,
-              strength: float = PERSONAL_PRIOR_STRENGTH) -> "PersonalModel":
+              strength: float = PERSONAL_PRIOR_STRENGTH, profile: dict | None = None) -> "PersonalModel":
+        """Model personal regularitzat cap al poblacional. Amb `profile` (EDSS, comorbiditats,
+        PHQ-2, GAD-2), el punt de partida (intercept del prior) s'ajusta al perfil de la persona."""
         d = len(pop.w)
+        offset = pop.profile_offset(profile)
+        prior = pop.w.copy()
+        prior[0] += offset
         if len(table) == 0:
-            # Cold start: només sabem el prior N(pop.w, 1/(2*pen)) (+ incertesa del poblacional)
+            # Cold start: només sabem el prior N(prior, 1/(2*pen)) (+ incertesa del poblacional)
             cov = _prior_cov(d, strength) + (pop.cov if pop.cov is not None else 0.0)
-            return cls(pop, pop.w.copy(), 0, dict(zip(FEATURES, pop.scaler.mean)), cov)
+            return cls(pop, prior, 0, dict(zip(FEATURES, pop.scaler.mean)), cov, offset)
         X = pop.scaler.transform(table)
-        w, cov = fit_logistic_with_cov(X, table["y"].to_numpy(float), prior=pop.w, lam=strength,
+        w, cov = fit_logistic_with_cov(X, table["y"].to_numpy(float), prior=prior, lam=strength,
                                        intercept_lam=strength / 2, prior_cov=pop.cov)
         baseline = table[FEATURES].median().to_dict()
-        return cls(pop, w, len(table), baseline, cov)
+        return cls(pop, w, len(table), baseline, cov, offset)
 
     def predict(self, df_or_row) -> np.ndarray:
         return _sigmoid(self.pop.scaler.transform(df_or_row) @ self.w)

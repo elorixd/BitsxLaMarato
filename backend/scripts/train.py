@@ -18,7 +18,7 @@ import pandas as pd
 from app import config, db
 from app.features import FEATURES, build_training_table, with_assumed_sleep
 from app.main import weather_for
-from app.model import PersonalModel, PopulationModel, auc
+from app.model import PROFILE_FEATURES, PersonalModel, PopulationModel, auc
 
 
 def temporal_split(table: pd.DataFrame, frac: float = 0.75):
@@ -41,18 +41,25 @@ def main() -> None:
     train, test = temporal_split(table)
     print(f"Files d'entrenament: {len(train)}, de test: {len(test)}, % dies dolents: {table['y'].mean():.1%}")
 
-    pop = PopulationModel.train(train)
-    scores = {"baseline (demà = avui)": [], "poblacional": [], "personal": [], "personal (ús real)": []}
+    profiles = db.patient_profiles()
+    prof = profiles.set_index("patient_id").to_dict("index")
+    pop = PopulationModel.train(train, profiles=profiles)
+    scores = {"baseline (demà = avui)": [], "poblacional": [], "personal": [], "personal (ús real)": [],
+              "nou usuari sense perfil": [], "nou usuari amb perfil": []}
     all_y, all_s = [], {k: [] for k in scores}
     learned_heat = {}
     for pid, g_test in test.groupby("patient_id"):
-        pers = PersonalModel.train(pop, train[train["patient_id"] == pid])
+        pers = PersonalModel.train(pop, train[train["patient_id"] == pid], profile=prof.get(pid))
+        cold0 = PersonalModel.train(pop, train.iloc[0:0])                      # dia 0, sense perfil
+        cold1 = PersonalModel.train(pop, train.iloc[0:0], profile=prof.get(pid))  # dia 0, amb perfil
         learned_heat[pid] = pers.w[1 + FEATURES.index("heat")]
         s = {
             "baseline (demà = avui)": g_test["fatigue_today"].to_numpy(float),
             "poblacional": pop.predict(g_test),
             "personal": pers.predict(g_test),
             "personal (ús real)": pers.predict(with_assumed_sleep(g_test, usual_sleep(train, pid))),
+            "nou usuari sense perfil": cold0.predict(g_test),
+            "nou usuari amb perfil": cold1.predict(g_test),
         }
         all_y.append(g_test["y"].to_numpy())
         for k in scores:
@@ -70,12 +77,16 @@ def main() -> None:
         print(f"\nCorrelació sensibilitat a la calor apresa vs real: {corr:.2f}")
 
     # Model final: amb totes les dades
-    PopulationModel.train(table).save()
+    PopulationModel.train(table, profiles=profiles).save()
     print(f"\nModel poblacional desat a {config.MODEL_PATH}")
     print("Pesos (log-odds per desviació estàndard):")
     final = PopulationModel.load()
     for f, wv in zip(FEATURES, final.w[1:]):
         print(f"  {f:<16} {wv:+.2f}")
+    if final.profile_w is not None:
+        print("Perfil (desplaçament del punt de partida, log-odds per desviació estàndard):")
+        for f, wv in zip(PROFILE_FEATURES, final.profile_w):
+            print(f"  {f:<16} {wv:+.2f}")
 
 
 if __name__ == "__main__":
